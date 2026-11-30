@@ -15,6 +15,7 @@ namespace Configurator
         public string Server { get; set; } = "";
         public string User { get; set; } = "";
         public string Password { get; set; } = "";
+        public bool TrustServerCertificate { get; set; }
         public string Database { get; set; } = "";
         public List<string> KnownDatabases { get; set; } = new();
         public List<string> ConnectedDatabases { get; set; } = new();
@@ -38,7 +39,7 @@ namespace Configurator
                 InitialCatalog = databaseName,
                 IntegratedSecurity = string.IsNullOrWhiteSpace(User),
                 Encrypt = true,
-                TrustServerCertificate = localServer != null,
+                TrustServerCertificate = localServer != null || TrustServerCertificate,
                 ConnectTimeout = 15
             };
             if (!builder.IntegratedSecurity) { builder.UserID = User; builder.Password = Password; }
@@ -99,6 +100,7 @@ namespace Configurator
                 var data = new PersistData
                 {
                     Server = Server,
+                    TrustServerCertificate = TrustServerCertificate,
                     User = User,
                     // Шифруем пароль через DPAPI (CurrentUser scope)
                     EncryptedPassword = EncryptPassword(Password),
@@ -131,6 +133,7 @@ namespace Configurator
                 if (data == null) return;
 
                 Server = data.Server ?? "";
+                TrustServerCertificate = data.TrustServerCertificate;
                 User = data.User ?? "";
 
                 // Расшифровываем пароль
@@ -178,6 +181,7 @@ namespace Configurator
 
         private class PersistData
         {
+            public bool TrustServerCertificate { get; set; }
             public string Server { get; set; } = "";
             public string User { get; set; } = "";
             // Зашифрованный пароль (Base64, DPAPI)

@@ -9,7 +9,10 @@ internal partial class DuplicateDraftWindow : Window
 {
     private readonly DataTable drafts;
     private readonly DataRow[] originals;
-    private DataColumn field;
+    private readonly string sourceNameColumn;
+    private IGrouping<string, DataColumn> group;
+    private readonly Func<DataRow, string, Task<List<LookupOption>>> suggestOptions;
+    private bool accepted;
     private int errors;
     private readonly Func<Task> assignAddresses;
     private readonly string addressField;
@@ -17,14 +20,26 @@ internal partial class DuplicateDraftWindow : Window
     private readonly Func<string> validate;
     private readonly Dictionary<string,List<LookupOption>> lookups;
 
-    internal static bool Edit(Window owner, string className, DataTable drafts, DataRow[] originals = null, Func<string> validate = null, Dictionary<string,List<LookupOption>> lookups = null, Func<Task> assignAddresses = null, string addressField = null, bool isInput = false)
+    internal static Task<bool> EditAsync(Window owner, string className, DataTable drafts, DataRow[] originals,
+        IReadOnlyList<IGrouping<string, DataColumn>> groups, Func<string> validate,
+        Dictionary<string, List<LookupOption>> lookups, Func<Task> assignAddresses = null, string addressField = null,
+        bool isInput = false, Func<DataRow, string, Task<List<LookupOption>>> suggestOptions = null, string sourceNameColumn = "Name")
     {
-        var dialog = new DuplicateDraftWindow(className, drafts, originals, validate, lookups, assignAddresses, addressField, isInput) { Owner = owner };
-        return dialog.ShowDialog() == true;
+        var dialog = new DuplicateDraftWindow(className, drafts, originals, groups, validate, lookups,
+            assignAddresses, addressField, isInput, suggestOptions, sourceNameColumn) { Owner = owner };
+        var result = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        dialog.Closed += (_, _) => result.TrySetResult(dialog.accepted);
+        dialog.Show();
+        return result.Task;
     }
 
-    private DuplicateDraftWindow(string className, DataTable drafts, DataRow[] originals, Func<string> validate, Dictionary<string,List<LookupOption>> lookups, Func<Task> assignAddresses, string addressField, bool isInput)
+    private DuplicateDraftWindow(string className, DataTable drafts, DataRow[] originals,
+        IReadOnlyList<IGrouping<string, DataColumn>> groups, Func<string> validate,
+        Dictionary<string, List<LookupOption>> lookups, Func<Task> assignAddresses, string addressField,
+        bool isInput, Func<DataRow, string, Task<List<LookupOption>>> suggestOptions, string sourceNameColumn)
     {
+        this.sourceNameColumn = sourceNameColumn;
+        this.suggestOptions = suggestOptions;
         this.assignAddresses = assignAddresses;
         this.addressField = addressField;
         this.validate = validate;
@@ -34,47 +49,60 @@ internal partial class DuplicateDraftWindow : Window
         InitializeComponent();
         PickAddresses.Content = isInput ? "Подобрать свободные входы" : "Подобрать свободные выходы";
         PickAddresses.Visibility = assignAddresses == null ? Visibility.Collapsed : Visibility.Visible;
-        Width = Math.Min(1560, SystemParameters.WorkArea.Width * 0.94);
-        Height = Math.Min(840, SystemParameters.WorkArea.Height * 0.90);
+        Width = Math.Min(1800, SystemParameters.WorkArea.Width * 0.99);
+        Height = SystemParameters.WorkArea.Height - 12;
         Title = $"Дублирование {className} · {drafts.Rows.Count}";
         Create.Content = "Проверить изменения";
-        FilterFields(null,null);
+        Groups.ItemsSource = groups;
+        Groups.SelectedItem = groups.FirstOrDefault(g => g.Any(c => c.ColumnName == "Name")) ?? groups.FirstOrDefault();
     }
 
-    private void FilterFields(object sender, TextChangedEventArgs e)
+    private void GroupChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (Fields == null || errors != 0) return;
-        var names = drafts.Columns.Cast<DataColumn>().Select(c => c.ColumnName)
-            .Where(n => n.Contains(Search.Text,StringComparison.OrdinalIgnoreCase)).ToList();
-        var previous = field?.ColumnName ?? "Name";
-        Fields.ItemsSource = names;
-        Fields.SelectedItem = names.Contains(previous) ? previous : names.FirstOrDefault();
-    }
-
-    private void FieldChanged(object sender, SelectionChangedEventArgs e)
-    {
-        field = Fields.SelectedItem is string name ? drafts.Columns[name] : null;
+        group = Groups.SelectedItem as IGrouping<string, DataColumn>;
         Render();
+        FieldScroll.ScrollToTop();
     }
+
+    private IEnumerable<DataColumn> ReplaceableFields => group?.Where(c =>
+        c.DataType == typeof(string) && !c.ReadOnly && !lookups.ContainsKey(c.ColumnName))
+        ?? Enumerable.Empty<DataColumn>();
 
     private void Render()
     {
         Rows.Children.Clear();
-        Heading.Text = field == null ? "Поле не найдено" : field.ColumnName + (field.ReadOnly ? " · только чтение" : "");
-        ReplaceBar.Visibility = field?.DataType == typeof(string) && !field.ReadOnly && !lookups.ContainsKey(field.ColumnName) ? Visibility.Visible : Visibility.Collapsed;
-        if (field == null) { UpdateCount(null,null); return; }
-        bool editingName = field.ColumnName.Equals("Name", StringComparison.OrdinalIgnoreCase);
-        BeforeHeader.Visibility = editingName ? Visibility.Collapsed : Visibility.Visible;
-        Headers.Columns = editingName ? 2 : 3;
+        Heading.Text = group?.Key ?? "Нет полей для копирования";
+        ReplaceBar.Visibility = ReplaceableFields.Any() ? Visibility.Visible : Visibility.Collapsed;
+        if (group != null)
+            foreach (var field in group) RenderField(field);
+        UpdateCount(null, null);
+    }
+
+    private void RenderField(DataColumn field)
+    {
+        var caption = new TextBlock
+        {
+            Text = field.ColumnName + (field.ReadOnly ? " · только чтение" : ""),
+            FontWeight = FontWeights.SemiBold,
+            TextWrapping = TextWrapping.Wrap
+        };
+        var heading = new Border
+        {
+            Child = caption,
+            Padding = new Thickness(8, 3, 8, 3),
+            Margin = new Thickness(0, 8, 0, 2),
+            BorderThickness = new Thickness(0, 0, 0, 1)
+        };
+        heading.SetResourceReference(Border.BackgroundProperty, "BrushBase");
+        heading.SetResourceReference(Border.BorderBrushProperty, "BrushBorder");
+        Rows.Children.Add(heading);
         for (int i = 0; i < drafts.Rows.Count; i++)
         {
             var source = originals[i];
             var row = drafts.Rows[i];
-            string title = source.Table.Columns.Contains("Name") ? Convert.ToString(source["Name"]) : "";
-            var cells = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1, Margin = new Thickness(0,3,0,3) };
-            void Label(string text) => cells.Children.Add(new TextBlock { Text = text, ToolTip = text,
-                TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0,0,8,0) });
-            var identity = new StackPanel { Margin = new Thickness(0,4,8,4) };
+            string title = source.Table.Columns.Contains(sourceNameColumn) ? Convert.ToString(source[sourceNameColumn]) : "";
+            var cells = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1, Margin = new Thickness(8,1,0,1) };
+            var identity = new StackPanel { Margin = new Thickness(0,0,8,0), VerticalAlignment = VerticalAlignment.Center };
             identity.Children.Add(new TextBlock { Text = string.IsNullOrWhiteSpace(title) ? $"Объект {i+1}" : title, FontWeight = FontWeights.SemiBold });
             var context = new List<string>();
             if (source.Table.Columns.Contains("PLC")) context.Add($"PLC {source["PLC"]}");
@@ -83,26 +111,36 @@ internal partial class DuplicateDraftWindow : Window
             detail.SetResourceReference(TextBlock.ForegroundProperty,"BrushTextSecondary");
             identity.Children.Add(detail);
             cells.Children.Add(identity);
-            if (!editingName) Label(source.IsNull(field.ColumnName) ? "—" : Convert.ToString(source[field.ColumnName]));
-            if (!field.ReadOnly && lookups.TryGetValue(field.ColumnName,out var choices) && choices.Count > 0)
+            string original = source.IsNull(field.ColumnName) ? "—" : Convert.ToString(source[field.ColumnName]);
+            var originalCell = new TextBlock { Text = original, ToolTip = original, TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center, Padding = new Thickness(6, 2, 6, 2) };
+            var originalOutline = OutlineValue(originalCell, "BrushDuplicateSource");
+            originalOutline.Margin = new Thickness(0, 0, 8, 0);
+            cells.Children.Add(originalOutline);
+            if (!field.ReadOnly && !MsTypeCatalog.IsField(field.ColumnName) && lookups.TryGetValue(field.ColumnName, out var choices))
             {
                 var column = field;
                 var current = Convert.ToString(row[column]);
                 var options = choices.ToList();
                 if (!options.Any(o => o.Key == current)) options.Add(new LookupOption { Key = current, Display = current.Length == 0 ? "—" : current });
-                var picker = new ComboBox { ItemsSource = options, DisplayMemberPath = nameof(LookupOption.Display),
+                var picker = new ComboBox { Padding = new Thickness(6, 2, 8, 2), ItemsSource = options, DisplayMemberPath = nameof(LookupOption.Display),
                     SelectedValuePath = nameof(LookupOption.Key), SelectedValue = current };
                 picker.SelectionChanged += (_,_) =>
                 {
-                    if (picker.SelectedValue is string key) row[column] = key.Length == 0 ? DBNull.Value : key;
+                    if (picker.SelectedValue is string key)
+                        row[column] = key.Length == 0 && column.DataType != typeof(string) ? DBNull.Value : key;
                 };
-                cells.Children.Add(picker);
+                System.Windows.Automation.AutomationProperties.SetName(picker, $"{field.ColumnName}, копия {i + 1}");
+                picker.SetResourceReference(Control.BackgroundProperty, "BrushDuplicateCopyFill");
+                cells.Children.Add(OutlineValue(picker, "BrushDuplicateCopy"));
                 Rows.Children.Add(cells);
                 continue;
             }
-            var input = new TextBox { Text = Convert.ToString(row[field]), IsReadOnly = field.ReadOnly || field.DataType == typeof(byte[]) };
+            var input = new TextBox { Padding = new Thickness(6, 2, 6, 2), Text = Convert.ToString(row[field]), IsReadOnly = field.ReadOnly || field.DataType == typeof(byte[]) };
+            System.Windows.Automation.AutomationProperties.SetName(input, $"{field.ColumnName}, копия {i + 1}");
+            input.SetResourceReference(Control.BackgroundProperty, "BrushDuplicateCopyFill");
             bool invalid = false;
-            input.TextChanged += (_,_) =>
+            if (!input.IsReadOnly) input.TextChanged += (_,_) =>
             {
                 bool failed = false;
                 try { row[field] = input.Text.Length == 0 && field.DataType != typeof(string) ? DBNull.Value : input.Text; }
@@ -110,32 +148,61 @@ internal partial class DuplicateDraftWindow : Window
                 { failed = true; }
                 if (failed != invalid) errors += failed ? 1 : -1;
                 invalid = failed;
-                Fields.IsEnabled = Search.IsEnabled = Create.IsEnabled = errors == 0;
-                UpdateCount(null,null);
+                Groups.IsEnabled = Create.IsEnabled = PickAddresses.IsEnabled = errors == 0;
+                UpdateCount(null, null);
+                if (failed) Status.Text = $"Проверьте значение поля {field.ColumnName} ({field.DataType.Name})";
             };
-            cells.Children.Add(input);
+            bool msType = MsTypeCatalog.IsField(field.ColumnName);
+            bool address = drafts.Columns.Contains("PLC") && PlcAddressCatalog.IsSuggestedField(field.ColumnName);
+            var editor = !input.IsReadOnly && suggestOptions != null && (msType || address)
+                ? InputPlaceholder.WithAddressList(input, input, () => suggestOptions(row, field.ColumnName), msType)
+                : ProjectModeView.CreateCardFieldEditor(field, input);
+            var outline = OutlineValue(editor, "BrushDuplicateCopy");
+            if (field.ReadOnly)
+            {
+                void RefreshValue(object sender, DataColumnChangeEventArgs args)
+                {
+                    if (args.Row == row && args.Column == field) input.Text = Convert.ToString(args.ProposedValue);
+                }
+                outline.Loaded += (_, _) => drafts.ColumnChanged += RefreshValue;
+                outline.Unloaded += (_, _) => drafts.ColumnChanged -= RefreshValue;
+            }
+            cells.Children.Add(outline);
             Rows.Children.Add(cells);
         }
-        UpdateCount(null,null);
+    }
+
+    private static Border OutlineValue(FrameworkElement child, string brushKey)
+    {
+        var outline = new Border { Child = child, BorderThickness = new Thickness(1.5),
+            CornerRadius = new CornerRadius(4), Padding = new Thickness(1) };
+        outline.SetResourceReference(Border.BorderBrushProperty, brushKey);
+        outline.SetResourceReference(Border.BackgroundProperty, brushKey + "Fill");
+        return outline;
     }
 
     private void UpdateCount(object sender, TextChangedEventArgs e)
     {
-        if (Apply == null) return;
-        int matches = field?.DataType == typeof(string) && FindText.Text.Length > 0
-            ? drafts.Rows.Cast<DataRow>().Count(r => r[field] is string v && v.Contains(FindText.Text,StringComparison.Ordinal)) : 0;
+        if (Apply == null || Status == null) return;
+        var fields = ReplaceableFields.ToArray();
+        int matches = FindText.Text.Length == 0 ? 0 : drafts.Rows.Cast<DataRow>().Sum(row =>
+            fields.Count(field => row[field] is string value && value.Contains(FindText.Text, StringComparison.Ordinal)));
         Apply.IsEnabled = matches > 0 && errors == 0;
-        Status.Text = errors != 0 ? $"Проверьте значение поля {field.ColumnName} ({field.DataType.Name})" :
-            ReplaceBar.IsVisible && FindText.Text.Length > 0 ? $"Совпадения в копиях: {matches} из {drafts.Rows.Count}" : "";
+        Status.Text = errors != 0 ? "Исправьте недопустимые значения в группе." :
+            fields.Length > 0 && FindText.Text.Length > 0 ? $"Совпадений в полях группы: {matches}" : "";
     }
 
     private void Replace(object sender, RoutedEventArgs e)
     {
-        if (!Apply.IsEnabled || field.ReadOnly) return;
-        foreach (DataRow row in drafts.Rows)
-            if (row[field] is string value) row[field] = value.Replace(FindText.Text,NewText.Text,StringComparison.Ordinal);
+        if (!Apply.IsEnabled) return;
+        foreach (var field in ReplaceableFields)
+            foreach (DataRow row in drafts.Rows)
+                if (row[field] is string value)
+                    row[field] = value.Replace(FindText.Text, NewText.Text, StringComparison.Ordinal);
         Render();
     }
+
+    private void Cancel(object sender, RoutedEventArgs e) => Close();
 
     private async void AssignAddresses(object sender, RoutedEventArgs e)
     {
@@ -147,9 +214,10 @@ internal partial class DuplicateDraftWindow : Window
             await assignAddresses();
             if (!IsVisible) return;
             assignedPlcs = drafts.Rows.Cast<DataRow>().Select(r => Convert.ToString(r["PLC"])).ToArray();
-            Search.Clear();
-            Fields.SelectedItem = addressField;
-            Render();
+            var addressGroup = Groups.Items.Cast<IGrouping<string, DataColumn>>()
+                .FirstOrDefault(g => g.Any(c => c.ColumnName == addressField));
+            if (ReferenceEquals(Groups.SelectedItem, addressGroup)) Render();
+            else Groups.SelectedItem = addressGroup;
             Status.Text = $"Подобрано адресов: {drafts.Rows.Count}";
         }
         catch (Exception ex) { Status.Text = Infrastructure.UserErrorMessage.Format(ex); }
@@ -168,7 +236,6 @@ internal partial class DuplicateDraftWindow : Window
     private void Confirm(object sender, RoutedEventArgs e)
     {
         if (errors != 0) return;
-        if (Review.IsVisible) { DialogResult = true; return; }
         if (assignedPlcs != null && !assignedPlcs.SequenceEqual(drafts.Rows.Cast<DataRow>().Select(r => Convert.ToString(r["PLC"]))))
         {
             Status.Text = "PLC изменён. Подберите адреса для нового PLC.";
@@ -176,13 +243,19 @@ internal partial class DuplicateDraftWindow : Window
         }
         string issue = validate?.Invoke();
         if (!string.IsNullOrEmpty(issue)) { Status.Text = issue; return; }
+        if (Review.IsVisible)
+        {
+            accepted = true;
+            Close();
+            return;
+        }
         Summary.Children.Clear();
         Summary.RowDefinitions.Clear();
         for (int i = 0; i < drafts.Rows.Count; i++)
         {
             var source = originals[i];
             var draft = drafts.Rows[i];
-            string name = source.Table.Columns.Contains("Name") ? Convert.ToString(source["Name"]) : "";
+            string name = source.Table.Columns.Contains(sourceNameColumn) ? Convert.ToString(source[sourceNameColumn]) : "";
             var heading = $"Копия {i+1} · {name}";
             if (drafts.Columns.Contains("PLC")) heading += $" · PLC {draft["PLC"]}";
             if (drafts.Columns.Contains("Record")) heading += $" · Record {draft["Record"]}";

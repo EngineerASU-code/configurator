@@ -10,7 +10,13 @@
             <StackPanel Grid.Column="0"><TextBlock Text="Пользователь" FontWeight="SemiBold" Foreground="{DynamicResource BrushText}" Margin="0,0,0,6"/><TextBox x:Name="TxtUser"/></StackPanel>
             <StackPanel Grid.Column="2"><TextBlock Text="Пароль" FontWeight="SemiBold" Foreground="{DynamicResource BrushText}" Margin="0,0,0,6"/><PasswordBox x:Name="PwdBox"/></StackPanel>
         </Grid>
-        <TextBlock Grid.Row="5" Text="База данных" FontWeight="SemiBold" Foreground="{DynamicResource BrushText}" Margin="0,18,0,6"/>
+        <StackPanel Grid.Row="5" Margin="0,12,0,6">
+            <CheckBox x:Name="ChkTrustServerCertificate" Content="Доверять сертификату сервера"
+                      Foreground="{DynamicResource BrushText}" IsChecked="False"/>
+            <TextBlock Text="Соединение шифруется, подлинность сервера при включении галки не проверяется."
+                       Foreground="{DynamicResource BrushTextSecondary}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,12"/>
+            <TextBlock Text="База данных" FontWeight="SemiBold" Foreground="{DynamicResource BrushText}"/>
+        </StackPanel>
         <ComboBox Grid.Row="6" x:Name="CmbDatabase" Margin="0,0,0,16">
             <ComboBox.ItemContainerStyle>
                 <Style TargetType="ComboBoxItem">

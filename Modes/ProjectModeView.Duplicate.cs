@@ -14,6 +14,7 @@ namespace Configurator;
 
 public partial class ProjectModeView
 {
+    private bool _duplicatingObjects;
     private const string ObjectClipboardFormat = "GASS.Configurator.Mode3.Object";
     private (Guid Token, string ClassName, string Table, int Generation, DataRow Row)? _copiedObject;
 
@@ -23,13 +24,140 @@ public partial class ProjectModeView
     private string CopyClass => _configurationKind == ConfigurationKind.Class ? _selectedClass.Name : _configurationKind.ToString();
 
     private Task DuplicateSelectionAsync(DataRow row) => _configurationKind == ConfigurationKind.Class
-        ? DuplicateObjectAsync(new[] { row }) : AddConfigurationValueAsync(row);
+        ? DuplicateObjectAsync(new[] { row }) : DuplicateConfigurationValueAsync(row);
 
     private Task DuplicateListAsync()
     {
         if (_configurationKind != ConfigurationKind.Class) return DuplicateSelectionAsync(_selectedRow);
         var rows = ObjectList.SelectedItems.Cast<ObjectItem>().Select(item => _objects.Rows[item.RowIndex]).ToArray();
         return DuplicateObjectAsync(rows);
+    }
+
+    private async Task DuplicateConfigurationValueAsync(DataRow source)
+    {
+        if (_duplicatingObjects || source == null || !SupportsObjectCopy || !BtnNewObject.IsEnabled ||
+            !UserAuthorizationService.Require(Permission.ManageObjects)) return;
+
+        var kind = _configurationKind;
+        var table = _configurationTableName;
+        var keyColumn = _configurationKeyColumn;
+        var generation = _workspaceGeneration;
+        var offline = _offlineSource;
+        bool Current() => generation == _workspaceGeneration && kind == _configurationKind && table == _configurationTableName;
+        _duplicatingObjects = true;
+        try
+        {
+            var snapshot = source.Table.Clone();
+            snapshot.ImportRow(source);
+            var original = snapshot.Rows[0];
+            var workspace = RequireWorkspace();
+            var db = offline == null ? new DatabaseService(_connection.ToConnectionString(_selectedDatabase)) : null;
+            var columns = await ReadObjectColumnsAsync(table, db!);
+            if (!Current()) return;
+            var primaryKeys = offline != null ? offline.GetSchema(table)?.KeyColumns ?? new List<string>()
+                : await db!.GetPrimaryKeyColumnsAsync(table);
+            var keys = primaryKeys.Count > 0 ? primaryKeys.ToArray() : new[] { keyColumn };
+            if (keys.Any(key => !original.Table.Columns.Contains(key)))
+                throw new InvalidOperationException("Не удалось определить ключ новой записи справочника.");
+
+            var editable = columns.Where(c => !c.IsReadOnly && !c.IsIdentity && original.Table.Columns.Contains(c.Name)
+                && (!MainWindow.HideLanguageField(c.Name) || keys.Contains(c.Name, StringComparer.OrdinalIgnoreCase))).ToArray();
+            var drafts = new DataTable();
+            foreach (var column in editable) drafts.Columns.Add(column.Name, original.Table.Columns[column.Name]!.DataType);
+            if (drafts.Columns.Count == 0) throw new InvalidOperationException("В справочнике нет полей для копирования.");
+            var draft = drafts.NewRow();
+            foreach (var column in editable)
+                if (!keys.Contains(column.Name, StringComparer.OrdinalIgnoreCase) &&
+                    !column.Name.Equals("Record", StringComparison.OrdinalIgnoreCase))
+                    draft[column.Name] = original[column.Name];
+
+            async Task<List<ProjectRecord>> ReadExistingAsync() => await AssemblyRowsAsync(workspace, table, new(), Current);
+            var existing = await ReadExistingAsync();
+            if (!Current()) return;
+            if (drafts.Columns.Contains("Record"))
+            {
+                var suggestion = new ScopedRecordSuggestion();
+                foreach (var row in existing) suggestion.Add(ProjectClassCatalog.Read(row, "Record"));
+                draft["Record"] = Convert.ChangeType(suggestion.GetValue(), drafts.Columns["Record"]!.DataType, CultureInfo.InvariantCulture);
+            }
+            drafts.Rows.Add(draft);
+            bool derivesAreaName = ScopedRecordSuggestion.IsAreasTable(table) &&
+                drafts.Columns.Contains("AreaName") && drafts.Columns.Contains("Record");
+            void UpdateAreaName()
+            {
+                var areaName = drafts.Columns["AreaName"]!;
+                areaName.ReadOnly = false;
+                draft[areaName] = int.TryParse(Convert.ToString(draft["Record"], CultureInfo.InvariantCulture), out int number)
+                    ? ScopedRecordSuggestion.AreaNameForRecord(number) : DBNull.Value;
+                areaName.ReadOnly = true;
+            }
+            if (derivesAreaName)
+            {
+                UpdateAreaName();
+                drafts.ColumnChanged += (_, e) =>
+                {
+                    if (e.Column?.ColumnName.Equals("Record", StringComparison.OrdinalIgnoreCase) == true) UpdateAreaName();
+                };
+            }
+
+            var lookups = offline != null
+                ? OfflineLookupOptionsService.Build(_offlineProject, table, columns)
+                : await LoadConfigurationLookupOptionsAsync(db!, kind, table, columns);
+            if (!Current()) return;
+            string ValidateDraft()
+            {
+                if (!Current()) return "Исходный проект или справочник изменился.";
+                foreach (var column in editable)
+                {
+                    var value = draft[column.Name];
+                    bool key = keys.Contains(column.Name, StringComparer.OrdinalIgnoreCase);
+                    if ((key || (!column.IsNullable && (offline != null || !column.HasDefault))) &&
+                        (value == DBNull.Value || value is string text && string.IsNullOrWhiteSpace(text)))
+                        return $"Укажите значение поля {column.Name}.";
+                    if (value is string fieldText && column.MaxLength > 0)
+                    {
+                        int limit = column.DataType.ToLowerInvariant() is "nvarchar" or "nchar" ? column.MaxLength / 2 : column.MaxLength;
+                        if (fieldText.Length > limit) return $"{column.Name}: максимум {limit} символов.";
+                    }
+                }
+                if (drafts.Columns.Contains("Record") &&
+                    !int.TryParse(Convert.ToString(draft["Record"], CultureInfo.InvariantCulture), NumberStyles.None,
+                        CultureInfo.InvariantCulture, out _))
+                    return "Record должен быть целым неотрицательным числом.";
+                if (keys.All(drafts.Columns.Contains) && existing.Any(row => keys.All(key =>
+                    Mode3DuplicateValues.SameScopeValue(ProjectClassCatalog.Read(row, key), draft[key]))))
+                    return "Такая запись справочника уже существует. Укажите новый ключ.";
+                if (drafts.Columns.Contains("Record") && existing.Any(row =>
+                    Mode3DuplicateValues.SameScopeValue(ProjectClassCatalog.Read(row, "Record"), draft["Record"])))
+                    return "Этот Record уже занят. Укажите свободный номер.";
+                return "";
+            }
+
+            var kindName = kind == ConfigurationKind.Plc ? "PLC" : "Area";
+            var groups = drafts.Columns.Cast<DataColumn>()
+                .GroupBy(column => Core.Architecture.FieldGroupCatalog.Resolve(kindName, column.ColumnName))
+                .OrderBy(g => ObjectGroupOrder(g.Key)).ToArray();
+            if (!await DuplicateDraftWindow.EditAsync(Window.GetWindow(this), kindName, drafts, new[] { original },
+                groups, ValidateDraft, lookups, sourceNameColumn: _configurationDisplayColumn) || !Current()) return;
+
+            existing = await ReadExistingAsync();
+            if (!Current() || !UserAuthorizationService.Require(Permission.ManageObjects)) return;
+            var issue = ValidateDraft();
+            if (issue.Length > 0) throw new InvalidOperationException(issue);
+            var values = editable.Where(column => !draft.IsNull(column.Name) || !column.HasDefault)
+                .ToDictionary(column => column.Name, column => draft[column.Name], StringComparer.OrdinalIgnoreCase);
+            if (offline != null) RequireExplicitOfflineDefaults(columns, values.Keys);
+            await CreateConfigurationAndJournalAsync(table, values);
+            if (!Current()) return;
+            var insertedKey = values.TryGetValue(keyColumn, out var keyValue) ? Convert.ToString(keyValue) : null;
+            await RefreshConfigurationLookupsAsync(insertedKey);
+            if (Current()) ShowActionFeedback($"Создана копия записи {kindName}");
+        }
+        catch (Exception ex)
+        {
+            if (Current()) ShowSaveError(ex, "значение справочника", "Дублирование", table);
+        }
+        finally { _duplicatingObjects = false; }
     }
 
     private void CopySelectedObject()
@@ -74,13 +202,17 @@ public partial class ProjectModeView
 
     private async Task DuplicateObjectAsync(DataRow[] sources)
     {
-        if (sources.Length == 0 || !BtnNewObject.IsEnabled || !UserAuthorizationService.Require(Permission.AddData)) return;
+        if (_duplicatingObjects || sources.Length == 0 || !BtnNewObject.IsEnabled || !UserAuthorizationService.Require(Permission.AddData)) return;
         var selectedClass = _selectedClass;
         var offlineProject = _offlineProject;
         var offlineSource = _offlineSource;
         var generation = _workspaceGeneration;
+        _duplicatingObjects = true;
         try
         {
+            var snapshot = sources[0].Table.Clone();
+            foreach (var source in sources) snapshot.ImportRow(source);
+            sources = snapshot.Rows.Cast<DataRow>().ToArray();
             var crud = RequireCrudSource();
             var workspace = RequireWorkspace();
             var tableName = selectedClass.PrimaryStorage.TableName;
@@ -93,13 +225,16 @@ public partial class ProjectModeView
             if (keys.Count == 0) throw new InvalidOperationException("Не удалось определить ключ копии.");
             var classColumn = ProjectClassCatalog.FindRecordClassColumn(keys);
             bool Current() => generation == _workspaceGeneration && _selectedClass == selectedClass && _configurationKind == ConfigurationKind.Class;
-            var occupied = new List<IReadOnlyDictionary<string, object?>>();
-            if (columns.Any(c => c.Name.Equals("Record", StringComparison.OrdinalIgnoreCase)))
+            async Task<List<IReadOnlyDictionary<string, object?>>> ReadOccupiedAsync()
             {
+                var occupied = new List<IReadOnlyDictionary<string, object?>>();
+                if (!columns.Any(c => c.Name.Equals("Record", StringComparison.OrdinalIgnoreCase))) return occupied;
                 var records = await AssemblyRowsAsync(workspace, tableName, new(), Current);
                 foreach (var record in records)
                     occupied.Add(record.Values.ToDictionary(p => p.Key, p => (object?)p.Value?.ToString(), StringComparer.OrdinalIgnoreCase));
+                return occupied;
             }
+            var occupied = await ReadOccupiedAsync();
             if (!Current()) return;
             var existing = occupied.ToArray();
             var lookups = await LoadObjectLookupOptionsAsync(selectedClass,columns,db);
@@ -124,6 +259,7 @@ public partial class ProjectModeView
                     column.ColumnName.Equals("Area",StringComparison.OrdinalIgnoreCase);
             string ValidateDrafts()
             {
+                if (!Current()) return "Исходный проект или класс изменился.";
                 var reserved = existing.ToList();
                 foreach (DataRow draft in drafts.Rows)
                 {
@@ -170,8 +306,37 @@ public partial class ProjectModeView
                     Mode3DuplicateValues.AssignAddresses(drafts, addressColumn, maps, isInput ? 'I' : 'Q', analogInput || analogOutput);
                 };
             }
-            if (!DuplicateDraftWindow.Edit(Window.GetWindow(this), selectedClass.Name, drafts, sources, ValidateDrafts, lookups, assignAddresses, addressColumn?.ColumnName, isInput) || !Current() ||
-                !UserAuthorizationService.Require(Permission.AddData)) return;
+            var groups = drafts.Columns.Cast<DataColumn>()
+                .GroupBy(column => ResolveDisplayGroupForObject(selectedClass.Fields.FirstOrDefault(f =>
+                    f.Name.Equals(column.ColumnName, StringComparison.OrdinalIgnoreCase))
+                    ?? new Core.Architecture.FieldDefinition { Name = column.ColumnName, Group = "Прочее" }),
+                    StringComparer.OrdinalIgnoreCase)
+                .OrderBy(g => ObjectGroupOrder(g.Key))
+                .ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            async Task<List<LookupOption>> SuggestOptions(DataRow row, string field)
+            {
+                if (!Current()) return new();
+                var classNumber = selectedClass.ClassNumber.ToString(CultureInfo.InvariantCulture);
+                if (MsTypeCatalog.IsField(field))
+                {
+                    var values = await MsTypeCatalog.ReadAsync(workspace, tableName, classNumber);
+                    return Current() ? values : new();
+                }
+                var plc = Convert.ToString(row["PLC"]) ?? "";
+                var choices = await PlcAddressCatalog.SuggestAddressesAsync(workspace, tableName, plc,
+                    classNumber, default);
+                return Current() && plc == Convert.ToString(row["PLC"])
+                    ? choices.GetValueOrDefault(field) ?? new()
+                    : new();
+            }
+            if (!await DuplicateDraftWindow.EditAsync(Window.GetWindow(this), selectedClass.Name, drafts,
+                sources, groups, ValidateDrafts, lookups, assignAddresses!, addressColumn?.ColumnName, isInput,
+                SuggestOptions) || !Current() || !UserAuthorizationService.Require(Permission.AddData)) return;
+            existing = (await ReadOccupiedAsync()).ToArray();
+            if (!Current() || !UserAuthorizationService.Require(Permission.AddData)) return;
+            string issue = ValidateDrafts();
+            if (issue.Length > 0) throw new InvalidOperationException(issue);
             var batch = drafts.Rows.Cast<DataRow>().Select(row => drafts.Columns.Cast<DataColumn>().ToDictionary(
                 c => c.ColumnName, c => row.IsNull(c) ? null : row[c], StringComparer.OrdinalIgnoreCase)).ToList();
             if (workspace.IsReadOnly) throw new InvalidOperationException("Проект открыт только для чтения.");
@@ -194,6 +359,7 @@ public partial class ProjectModeView
             ShowActionFeedback($"Ошибка: {Configurator.Infrastructure.UserErrorMessage.Format(ex)}", isError: true);
             Configurator.Infrastructure.ModernDialog.Show(Configurator.Infrastructure.UserErrorMessage.Format(ex), "Дублирование", MessageBoxButton.OK, MessageBoxImage.Error);
         }
+        finally { _duplicatingObjects = false; }
     }
 
     internal static List<ChangeJournalRowChange> DuplicateJournalChanges(string table,

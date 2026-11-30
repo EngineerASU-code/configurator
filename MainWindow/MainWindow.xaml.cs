@@ -638,7 +638,8 @@ namespace Configurator
                 string newServer = window.Settings.Server;
                 bool serverChanged = !string.Equals(newServer, _connection.Server, StringComparison.OrdinalIgnoreCase);
                 bool connectionChanged = serverChanged || _connection.User != window.Settings.User ||
-                    _connection.Password != window.Settings.Password;
+                    _connection.Password != window.Settings.Password ||
+                    _connection.TrustServerCertificate != window.Settings.TrustServerCertificate;
                 if (connectionChanged)
                 {
                     CloseConnectionWindows();
@@ -654,6 +655,7 @@ namespace Configurator
                 _connection.Server = newServer;
                 _connection.User = window.Settings.User;
                 _connection.Password = window.Settings.Password;
+                _connection.TrustServerCertificate = window.Settings.TrustServerCertificate;
                 if (_connection.ConnectedDatabases.Any(db => db.Equals(dbName, StringComparison.OrdinalIgnoreCase))) return false;
                 _connection.ConnectedDatabases.Add(dbName);
                 _freeSqlWindow?.SetDatabaseAvailable(dbName, true);

@@ -34,6 +34,8 @@ public partial class ConnectionWindow : Window
         TxtServer.TextChanged += (s, e) => InvalidateConnection();
         TxtUser.TextChanged += (s, e) => InvalidateConnection();
         PwdBox.PasswordChanged += (s, e) => InvalidateConnection();
+        ChkTrustServerCertificate.Checked += (s, e) => InvalidateConnection();
+        ChkTrustServerCertificate.Unchecked += (s, e) => InvalidateConnection();
     }
 
     private void InvalidateConnection()
@@ -64,7 +66,13 @@ public partial class ConnectionWindow : Window
         int generation = _connectionGeneration;
         try
         {
-            var settings = new ConnectionSettings { Server = server, User = user, Password = password };
+            var settings = new ConnectionSettings
+            {
+                Server = server,
+                User = user,
+                Password = password,
+                TrustServerCertificate = ChkTrustServerCertificate.IsChecked == true
+            };
             using var connection = Configurator.Core.Projects.SqlProviderGuard.CreateConnection(settings.ToConnectionString("master"));
             await Configurator.Core.Projects.SqlProviderGuard.OpenConnectionAsync(connection);
             var databases = new List<string>();
@@ -92,8 +100,6 @@ public partial class ConnectionWindow : Window
     {
         string db = CmbDatabase.SelectedItem?.ToString() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(db)) return;
-        Settings = new ConnectionSettings { Server = TxtServer.Text.Trim(), User = TxtUser.Text.Trim(), Password = PwdBox.Password };
-        SaveLastConnection(Settings.Server, Settings.User);
         bool added = OnDatabaseAdded?.Invoke(db) ?? false;
         SetStatus(added ? $"База «{db}» добавлена." : $"База «{db}» уже подключена.", added);
     }

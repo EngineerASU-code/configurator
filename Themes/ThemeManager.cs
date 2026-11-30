@@ -72,6 +72,28 @@ namespace Configurator.Themes
             res["SpaceXs"] = preset.SpaceXs; res["SpaceSm"] = preset.SpaceSm; res["SpaceMd"] = preset.SpaceMd;
             res["SpaceLg"] = preset.SpaceLg; res["SpaceXl"] = preset.SpaceXl;
 
+            static double Luminance(Color color) => 0.2126 * color.ScR + 0.7152 * color.ScG + 0.0722 * color.ScB;
+            double panelLuminance = Luminance(preset.Panel);
+            double Contrast(Color color)
+            {
+                double luminance = Luminance(color);
+                return (Math.Max(luminance, panelLuminance) + 0.05) / (Math.Min(luminance, panelLuminance) + 0.05);
+            }
+            Color Blend(Color color, double weight)
+            {
+                byte Mix(byte background, byte tint) => (byte)Math.Round(background * (1 - weight) + tint * weight);
+                return Color.FromRgb(Mix(preset.Panel.R, color.R), Mix(preset.Panel.G, color.G), Mix(preset.Panel.B, color.B));
+            }
+            void SetDuplicationColors(string key, Color first, Color second)
+            {
+                var tint = Contrast(first) >= Contrast(second) ? first : second;
+                res[key] = new SolidColorBrush(Blend(tint, 0.38));
+                res[key + "Fill"] = new SolidColorBrush(Blend(tint, 0.12));
+            }
+
+            SetDuplicationColors("BrushDuplicateSource", Color.FromRgb(0xB0, 0x2C, 0x36), Color.FromRgb(0xFF, 0xD4, 0x5A));
+            SetDuplicationColors("BrushDuplicateCopy", Color.FromRgb(0x10, 0x67, 0x3A), Color.FromRgb(0x78, 0xDD, 0x9D));
+
             res["BrushBase"] = new SolidColorBrush(preset.Base);
             res["BrushPanel"] = new SolidColorBrush(preset.Panel);
             res["BrushBorder"] = new SolidColorBrush(preset.Border);

@@ -1948,14 +1948,11 @@ public partial class ProjectModeView : UserControl
         return _selectedRow[_configurationKeyColumn] == DBNull.Value ? "" : Convert.ToString(_selectedRow[_configurationKeyColumn]) ?? "";
     }
 
-    private async Task AddConfigurationValueAsync(DataRow template = null)
+    private async Task AddConfigurationValueAsync()
     {
         if (!UserAuthorizationService.Require(Permission.ManageObjects)) return;
         var generation = _workspaceGeneration;
         var table = _configurationTableName;
-        var initial = template == null ? null : SnapshotRow(template);
-        initial?.Remove("Record");
-        initial?.Remove(_configurationKeyColumn);
         bool CanAdd() => generation == _workspaceGeneration && table == _configurationTableName;
         if (_offlineProject != null)
         {
@@ -1974,7 +1971,7 @@ public partial class ProjectModeView : UserControl
                     nextRecord = suggestion.GetValue();
                 }
                 var lookups = OfflineLookupOptionsService.Build(_offlineProject, _configurationTableName, columns);
-                var dialog = new AddRowWindow(_configurationTableName, columns, nextRecord, recordColumn, lookupOptions: lookups, initialValues: initial)
+                var dialog = new AddRowWindow(_configurationTableName, columns, nextRecord, recordColumn, lookupOptions: lookups)
                 { Owner = Window.GetWindow(this) };
                 if (!CanAdd()) return;
                 dialog.CanApply = CanAdd;
@@ -2012,20 +2009,8 @@ public partial class ProjectModeView : UserControl
             {
                 nextRecord = await db.GetFreeScopedRecordValueAsync(_configurationTableName, recordColumn, null, null, default);
             }
-            var lookups = new Dictionary<string, List<LookupOption>>(StringComparer.OrdinalIgnoreCase);
-            // Configuration entries such as PLC/Area also have reference fields (e.g. Type -> PLC Types).
-            // Populate AddRowWindow lookup editors using the same inference service as object editing.
-            var lookupService = new LookupOptionsService(db);
-            foreach (var column in columns)
-            {
-                try
-                {
-                    var options = await lookupService.TryGetAsync(_configurationKind.ToString(), _configurationTableName, column.Name);
-                    if (options.Count > 0) lookups[column.Name] = options.ToList();
-                }
-                catch { /* A field without a resolvable lookup remains a regular editor. */ }
-            }
-            var dialog = new AddRowWindow(_configurationTableName, columns, nextRecord, recordColumn, _connection.ToConnectionString(_selectedDatabase), null, null, null, lookups, initialValues: initial)
+            var lookups = await LoadConfigurationLookupOptionsAsync(db, _configurationKind, table, columns);
+            var dialog = new AddRowWindow(_configurationTableName, columns, nextRecord, recordColumn, _connection.ToConnectionString(_selectedDatabase), null, null, null, lookups)
             { Owner = Window.GetWindow(this) };
             if (!CanAdd()) return;
             dialog.CanApply = CanAdd;
@@ -2045,6 +2030,23 @@ public partial class ProjectModeView : UserControl
         {
             ShowSaveError(ex, "значение справочника", "Добавление конфигурации", _configurationTableName);
         }
+    }
+
+    private static async Task<Dictionary<string, List<LookupOption>>> LoadConfigurationLookupOptionsAsync(
+        DatabaseService db, ConfigurationKind kind, string table, IEnumerable<ColumnInfo> columns)
+    {
+        var lookups = new Dictionary<string, List<LookupOption>>(StringComparer.OrdinalIgnoreCase);
+        var lookupService = new LookupOptionsService(db);
+        foreach (var column in columns)
+        {
+            try
+            {
+                var options = await lookupService.TryGetAsync(kind.ToString(), table, column.Name);
+                if (options.Count > 0) lookups[column.Name] = options.ToList();
+            }
+            catch { /* A field without a resolvable lookup remains a regular editor. */ }
+        }
+        return lookups;
     }
 
     private async Task DeleteConfigurationValueAsync()
