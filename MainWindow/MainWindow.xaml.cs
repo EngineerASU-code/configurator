@@ -189,7 +189,7 @@ namespace Configurator
         internal static bool HideLanguageField(string name) => name?.EndsWith("L2", StringComparison.OrdinalIgnoreCase) == true
             && System.Windows.Application.Current?.MainWindow is MainWindow window && window.UnifiedLanguageEnabled;
 
-        private void ViewMenu_Opened(object sender, RoutedEventArgs e)
+        private void DatabaseMenu_Opened(object sender, RoutedEventArgs e)
         {
             UnifiedLanguageSetting.IsChecked = UnifiedLanguageEnabled;
         }
@@ -857,6 +857,13 @@ namespace Configurator
                 if (selected)
                 {
                     if (string.IsNullOrWhiteSpace(window.SelectedDatabase)) return false;
+                    if (_currentMode == 1 && !string.IsNullOrEmpty(_activeDbName) &&
+                        !string.Equals(_activeDbName, window.SelectedDatabase, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (_leftPanel.ServerTree.SelectedItem is TreeViewItem selectedNode)
+                            selectedNode.IsSelected = false;
+                        ClearActiveTable();
+                    }
                     _selectedDbName = window.SelectedDatabase;
                     UpdateCurrentProjectText();
                     // Modes 2 and 3 share one project context: selecting a project initializes both.

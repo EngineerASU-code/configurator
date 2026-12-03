@@ -142,6 +142,9 @@ namespace Configurator
                 return;
             }
 
+            if (!string.Equals(_activeDbName, dbName, StringComparison.OrdinalIgnoreCase))
+                ClearActiveTable();
+
             int selectionGeneration = ++_loadGeneration;
             _dataLoadCts?.Cancel();
             _dataLoadCts = new CancellationTokenSource();
