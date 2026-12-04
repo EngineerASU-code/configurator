@@ -1,4 +1,4 @@
-﻿#nullable enable
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Data;
@@ -59,36 +59,38 @@ public sealed class ClassArchitectureReader
         }).ToList();
     }
 
-    public async Task<DataTable> ReadRowsAsync(string tableName, int take = 500, CancellationToken ct = default)
+    public async Task<DataTable> ReadRowsAsync(string tableName, int? take = 500, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         if (_projectDataSource != null)
         {
             var schema = _projectDataSource.GetSchema(tableName);
             if (schema == null) return new DataTable();
-            var table = new DataTable(schema.TableName);
-            foreach (var column in schema.Columns)
-                table.Columns.Add(column.Name, ResolveClrType(column.DataType));
-            foreach (var record in _projectDataSource.GetRecords(schema.TableName).Take(Math.Clamp(take, 1, 2000)))
-            {
-                var row = table.NewRow();
-                foreach (DataColumn column in table.Columns)
-                {
-                    if (!record.Values.TryGetPropertyValue(column.ColumnName, out var node) || node == null)
-                    {
-                        row[column] = DBNull.Value;
-                        continue;
-                    }
-                    row[column] = ConvertJsonValue(node, column.DataType);
-                }
-                table.Rows.Add(row);
-            }
-            return table;
+            var records = _projectDataSource.GetRecords(schema.TableName).AsEnumerable();
+            if (take.HasValue) records = records.Take(Math.Clamp(take.Value, 1, 2000));
+            return CreateRows(schema, records, ct);
         }
         var columns = await _database!.GetTableColumnsAsync(tableName, ct);
         if (columns.Count == 0) return new DataTable();
         var order = columns.Take(3).Select(c => c.Name).ToList();
-        return await _database.GetTableDataPageAsync(tableName, 1, Math.Clamp(take, 1, 2000), order, null, ct);
+        return await _database.GetTableDataPageAsync(tableName, 1, (take.HasValue ? Math.Clamp(take.Value, 1, 2000) : int.MaxValue), order, null, ct);
+    }
+
+    internal static DataTable CreateRows(ProjectTableSchema schema, IEnumerable<ProjectRecord> records, CancellationToken ct = default)
+    {
+        var table = new DataTable(schema.TableName);
+        foreach (var column in schema.Columns)
+            table.Columns.Add(column.Name, ResolveClrType(column.DataType));
+        foreach (var record in records)
+        {
+            ct.ThrowIfCancellationRequested();
+            var row = table.NewRow();
+            foreach (DataColumn column in table.Columns)
+                row[column] = ProjectClassCatalog.ReadNode(record, column.ColumnName) is { } node
+                    ? ConvertJsonValue(node, column.DataType) : DBNull.Value;
+            table.Rows.Add(row);
+        }
+        return table;
     }
 
     public async Task<bool> ExistsAsync(string tableName, CancellationToken ct = default)
@@ -122,6 +124,7 @@ public sealed class ClassArchitectureReader
         try
         {
             if (targetType == typeof(string)) return node.ToString();
+            if (targetType == typeof(Guid)) return Guid.Parse(node.GetValue<string>());
             if (targetType == typeof(byte[])) return Convert.FromBase64String(node.GetValue<string>());
             return Convert.ChangeType(node.ToString(), targetType, CultureInfo.InvariantCulture);
         }

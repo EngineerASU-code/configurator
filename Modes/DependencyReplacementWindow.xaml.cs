@@ -411,7 +411,7 @@ public partial class DependencyReplacementWindow : Window
         {
             Value = value;
             var raw = value?.ToString() ?? "<NULL>";
-            Display = string.IsNullOrWhiteSpace(display) ? raw : isPlc ? display : $"{raw}  —  {display}";
+            Display = isPlc && !string.IsNullOrWhiteSpace(display) ? display : LookupOptionDisplayFormatter.FormatLabel(raw, display);
         }
         public object Value { get; }
         public string Display { get; }

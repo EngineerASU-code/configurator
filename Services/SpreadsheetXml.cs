@@ -3,6 +3,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Security;
 using System.Text;
+using System.Text.Json;
 
 namespace Configurator;
 
@@ -39,6 +40,8 @@ internal static class SpreadsheetXml
         string style = styleIndex > 0 ? $" s=\"{styleIndex}\"" : "";
         if (value == null || value == DBNull.Value) return $"<c r=\"{reference}\"{style}/>";
         if (value is bool b) return $"<c r=\"{reference}\"{style} t=\"b\"><v>{(b ? 1 : 0)}</v></c>";
+        if (value is JsonElement { ValueKind: JsonValueKind.Number } number)
+            return $"<c r=\"{reference}\"{style}><v>{number.GetRawText()}</v></c>";
         if (value is byte or sbyte or short or ushort or int or uint or long or ulong or float or double or decimal)
             return $"<c r=\"{reference}\"{style}><v>{Convert.ToString(value, CultureInfo.InvariantCulture)}</v></c>";
         return $"<c r=\"{reference}\"{style} t=\"inlineStr\"><is><t xml:space=\"preserve\">{Esc(Convert.ToString(value, textFormat))}</t></is></c>";

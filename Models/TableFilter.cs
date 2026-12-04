@@ -2,6 +2,13 @@
 {
     public class TableFilter
     {
+        internal static string FormatInput(object value) => value switch
+        {
+            DateTime date => date.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+            DateTimeOffset date => date.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+            _ => Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture)
+        };
+
         public string Column { get; set; } = "";
         public string Operator { get; set; } = "Contains";
         public string Value { get; set; } = "";

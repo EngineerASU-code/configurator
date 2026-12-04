@@ -193,7 +193,8 @@ public partial class MultiObjectEditorWindow : Window
         }
         bool editingText = RowsGrid.IsKeyboardFocusWithin
             && (Keyboard.FocusedElement is TextBoxBase or ComboBox or ComboBoxItem);
-        if (e.Key == Key.Escape)
+        var shortcuts = HotkeySettings.Current;
+        if (shortcuts.Matches(HotkeyAction.BatchCancel, e))
         {
             var openCombo = FindVisualChildren<ComboBox>(RowsGrid).FirstOrDefault(combo => combo.IsDropDownOpen);
             if (openCombo != null)
@@ -213,18 +214,17 @@ public partial class MultiObjectEditorWindow : Window
             return;
         }
 
-        bool control = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
-        if (control && e.Key == Key.Enter)
+        if (shortcuts.Matches(HotkeyAction.BatchAccept, e))
         {
-            Accept_Click(BtnAccept, new RoutedEventArgs());
+            if (!e.IsRepeat) Accept_Click(BtnAccept, new RoutedEventArgs());
             e.Handled = true;
         }
-        else if (!editingText && e.Key == Key.Insert)
+        else if (!editingText && shortcuts.Matches(HotkeyAction.BatchAdd, e))
         {
-            AddRow_Click(BtnAddRow, new RoutedEventArgs());
+            if (!e.IsRepeat) AddRow_Click(BtnAddRow, new RoutedEventArgs());
             e.Handled = true;
         }
-        else if (!editingText && e.Key == Key.Delete && Keyboard.Modifiers == ModifierKeys.None &&
+        else if (!editingText && shortcuts.Matches(HotkeyAction.BatchDelete, e) &&
             e.OriginalSource is DependencyObject source &&
             ItemsControl.ContainerFromElement(RowsGrid, source) is DataGridRow &&
             RowsGrid.SelectedItem is BatchObjectRow row)

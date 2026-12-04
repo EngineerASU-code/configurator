@@ -4,7 +4,6 @@ using System.Data;
 using System.Linq;
 using System.IO;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -14,8 +13,6 @@ namespace Configurator;
 
 public partial class ProjectModeView
 {
-    private readonly List<string> _lookupWarnings = new();
-    private readonly HashSet<string> _lookupWarningFields = new(StringComparer.OrdinalIgnoreCase);
 
     private async Task RenderConfigurationObjectDetailsAsync(DataRow row, int generation)
     {
@@ -24,8 +21,6 @@ public partial class ProjectModeView
         ObjectEditor.ColumnDefinitions.Clear();
         ObjectEditor.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         if (row == null) return;
-        _lookupWarnings.Clear();
-        _lookupWarningFields.Clear();
 
         var content = new Grid();
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -158,7 +153,6 @@ public partial class ProjectModeView
         ObjectEditor.Children.Add(card);
         if (_configurationKind == ConfigurationKind.Plc)
             UpdateConfigurationTypePreview(row);
-        UpdateLookupWarningsButton();
     }
 
     private bool IsConfigurationIdentityField(string fieldName) =>
@@ -195,11 +189,10 @@ public partial class ProjectModeView
     {
         int generation = ++_objectDetailsGeneration;
         var selectedRow = _selectedRow;
-        var selectedClass = _selectedClass;
+        var selectedClass = ObjectCardClass;
+        _renderedOverviewRow = null;
+        if (SelectedOverviewItem != null) SaveItem.IsEnabled = false;
         if (selectedRow == null) return;
-        _lookupWarnings.Clear();
-        _lookupWarningFields.Clear();
-        UpdateLookupWarningsButton();
         if (_configurationKind is ConfigurationKind.Plc or ConfigurationKind.Area)
         {
             await RenderConfigurationObjectDetailsAsync(selectedRow, generation);
@@ -208,8 +201,8 @@ public partial class ProjectModeView
         if (selectedClass == null) return;
         bool IsCurrentRender() => generation == _objectDetailsGeneration
             && ReferenceEquals(_selectedRow, selectedRow)
-            && ReferenceEquals(_selectedClass, selectedClass)
-            && _configurationKind == ConfigurationKind.Class;
+            && ReferenceEquals(ObjectCardClass, selectedClass)
+            && (_configurationKind is ConfigurationKind.Class or ConfigurationKind.AllClasses);
         bool offline = _offlineProject != null;
         if (!offline && (_connection == null || string.IsNullOrWhiteSpace(_selectedDatabase))) return;
 
@@ -220,30 +213,31 @@ public partial class ProjectModeView
         ObjectEditor.ColumnDefinitions.Clear();
         ObjectEditor.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        TxtObjectName.Text = PickName(_selectedRow, _selectedClass);
-        // PLC / Area / Record are displayed once in TxtObjectContext below.
-        // Keep this line for the object's class only to avoid duplicated metadata.
-        TxtObjectMeta.Text = $"Класс: {_selectedClass.Name}";
-        TxtPreviewGlyph.Text = _selectedClass.Name.Length > 3 ? _selectedClass.Name[..3].ToUpperInvariant() : _selectedClass.Name.ToUpperInvariant();
-        TxtPreviewGlyph.Visibility = Visibility.Visible;
-        ImgObjectTypePreview.Source = null;
-        ImgObjectTypePreview.Visibility = Visibility.Collapsed;
+        TxtObjectName.Text = PickName(_selectedRow, selectedClass);
+        TxtObjectMeta.Text = $"Класс: {selectedClass.Name}";
+        TxtObjectContext.Text = string.Join("   ·   ", new[] { "PLC", "Area", "Record" }
+            .Select(name => (Name: name, Value: GetText(name)))
+            .Where(field => !string.IsNullOrWhiteSpace(field.Value))
+            .Select(field => $"{field.Name}: {field.Value}"));
+        UpdateObjectTypePreviewFromEditors();
+        bool unifiedLanguage = MainWindow.IsUnifiedLanguageEnabled;
         var actualFields = _selectedRow.Table.Columns.Cast<DataColumn>()
             .Where(c => !MainWindow.HideLanguageField(c.ColumnName))
-            .Select(c => _selectedClass.Fields.FirstOrDefault(f => f.Name.Equals(c.ColumnName, StringComparison.OrdinalIgnoreCase))
+            .Select(c => selectedClass.Fields.FirstOrDefault(f => f.Name.Equals(c.ColumnName, StringComparison.OrdinalIgnoreCase))
                          ?? new Core.Architecture.FieldDefinition { Name = c.ColumnName, DataType = c.DataType.Name, Group = "Прочее" })
             .ToList();
 
         var grouped = actualFields
-            .Select(f => new LookupFieldItem(f, ResolveDisplayGroupForObject(f)))
+            .Select(f => new LookupFieldItem(f, ResolveDisplayGroupForObject(selectedClass.Name, f.Name, f.Group)))
             .GroupBy(x => x.Group, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
 
+        bool isStep = selectedClass.Name.Equals("Step", StringComparison.OrdinalIgnoreCase);
         // Groups with no fields are omitted from the preview card.
         var orderedGroups = grouped
             .Where(g => g.Value.Count > 0)
             .Select(g => new { Key = g.Key, Items = g.Value })
-            .OrderBy(g => ObjectGroupOrder(g.Key))
+            .OrderBy(g => ObjectGroupOrder(g.Key, isStep))
             .ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
@@ -258,32 +252,22 @@ public partial class ProjectModeView
             }
             lookups = _onlineLookupOptionsService;
         }
-        bool isRegulator = string.Equals(selectedClass.PrimaryStorage?.TableName, "dbo.Reglers", StringComparison.OrdinalIgnoreCase);
-        var signalPickers = new List<ComboBox>();
+        var signalFields = GetSignalLookupFields(selectedClass.PrimaryStorage?.TableName);
+        var signalPickers = new List<(ComboBox Picker, string Table, string ClassField)>();
         int groupRow = 0;
         foreach (var groupEntry in orderedGroups)
         {
             ObjectEditor.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             var group = groupEntry.Items;
-            var card = new Border
-            {
-                Margin = new Thickness(0, 0, 0, 9),
-                Padding = new Thickness(12),
-                CornerRadius = new CornerRadius(8),
-                HorizontalAlignment = HorizontalAlignment.Stretch
-            };
-            card.SetResourceReference(Border.BackgroundProperty, "BrushBase");
-            card.SetResourceReference(Border.BorderBrushProperty, "BrushBorder");
-            card.BorderThickness = new Thickness(1);
-
             var content = new Grid();
             content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            var conditionSlots = _selectedClass.Name.Equals("Step", StringComparison.OrdinalIgnoreCase) &&
-                groupEntry.Key.Equals("Conditions", StringComparison.OrdinalIgnoreCase)
-                ? GetStepConditionSlots(group.Select(item => item.Field.Name)) : new Dictionary<string, int>();
+            var conditionSlots = selectedClass.Name.Equals("Step", StringComparison.OrdinalIgnoreCase) &&
+                (unifiedLanguage || groupEntry.Key.Equals("Conditions", StringComparison.OrdinalIgnoreCase))
+                ? StepConditionLayout.GetSlots(group.Select(item => item.Field.Name), unifiedLanguage)
+                : new Dictionary<string, int>();
             int index = conditionSlots.Count == 0 ? 0 : ((conditionSlots.Values.Max() / 2) + 1) * 2;
             foreach (var item in group)
             {
@@ -317,28 +301,28 @@ public partial class ProjectModeView
                     // relation from the project snapshot, then falls back to its imported
                     // text-list copy. No SQL connection is used in Offline mode.
                     options = offline
-                        ? GetOfflineLookupOptions(field, _selectedClass.Name, _selectedClass.PrimaryStorage?.TableName)
+                        ? GetOfflineLookupOptions(field, selectedClass.Name, selectedClass.PrimaryStorage?.TableName)
                         : lookups == null
                             ? Array.Empty<LookupOption>()
                              : await lookups.TryGetAsync(
-                                _selectedClass.Name,
-                                _selectedClass.PrimaryStorage?.TableName,
+                                selectedClass.Name,
+                                selectedClass.PrimaryStorage?.TableName,
                                 field.Name,
                                 default,
-                                field.Name.Equals("Type", StringComparison.OrdinalIgnoreCase) && _selectedClass.Name.Equals("PLC", StringComparison.OrdinalIgnoreCase) ? "dbo.PLCType" : field.LookupTable,
-                                field.Name.Equals("Type", StringComparison.OrdinalIgnoreCase) && _selectedClass.Name.Equals("PLC", StringComparison.OrdinalIgnoreCase) ? "Record" : field.LookupKeyField,
-                                field.Name.Equals("Type", StringComparison.OrdinalIgnoreCase) && _selectedClass.Name.Equals("PLC", StringComparison.OrdinalIgnoreCase) ? "Name" : field.LookupDisplayField);
+                                field.Name.Equals("Type", StringComparison.OrdinalIgnoreCase) && selectedClass.Name.Equals("PLC", StringComparison.OrdinalIgnoreCase) ? "dbo.PLCType" : field.LookupTable,
+                                field.Name.Equals("Type", StringComparison.OrdinalIgnoreCase) && selectedClass.Name.Equals("PLC", StringComparison.OrdinalIgnoreCase) ? "Record" : field.LookupKeyField,
+                                field.Name.Equals("Type", StringComparison.OrdinalIgnoreCase) && selectedClass.Name.Equals("PLC", StringComparison.OrdinalIgnoreCase) ? "Name" : field.LookupDisplayField);
                 }
                 catch (Exception ex)
                 {
                     options = Array.Empty<LookupOption>();
-                    WriteTypeLookupDiagnostic($"EDITOR_OPTIONS_ERROR class={_selectedClass?.Name} field={field.Name} offline={offline} error={ex}");
+                    WriteTypeLookupDiagnostic($"EDITOR_OPTIONS_ERROR class={selectedClass?.Name} field={field.Name} offline={offline} error={ex}");
                 }
                 if (!IsCurrentRender()) return;
                 if (field.Name.Contains("Type", StringComparison.OrdinalIgnoreCase))
                 {
                     string currentValueForLog = GetText(field.Name);
-                    WriteTypeLookupDiagnostic($"EDITOR_COMBO class={_selectedClass?.Name} sourceTable={_selectedClass?.PrimaryStorage?.TableName} offline={offline} currentKey='{currentValueForLog}' optionsCount={options.Count}");
+                    WriteTypeLookupDiagnostic($"EDITOR_COMBO class={selectedClass?.Name} sourceTable={selectedClass?.PrimaryStorage?.TableName} offline={offline} currentKey='{currentValueForLog}' optionsCount={options.Count}");
                 }
                 bool knownLookupField = new[] { "Type", "PLC", "Area", "AreaName", "PLC_Class_Number", "PLCClassNumber", "PLCClasssNumber", "Class", "Unit" }
                     .Contains(field.Name, StringComparer.OrdinalIgnoreCase) ||
@@ -350,7 +334,7 @@ public partial class ProjectModeView
                 if (knownLookupField && !isReadOnlyClassNumber && !string.IsNullOrWhiteSpace(currentLookupValue)
                     && !options.Any(option => option.Key.Equals(currentLookupValue, StringComparison.OrdinalIgnoreCase)))
                 {
-                    var lookupName = field.Name.Equals("Type", StringComparison.OrdinalIgnoreCase) && _selectedClass.Name.Equals("PLC", StringComparison.OrdinalIgnoreCase)
+                    var lookupName = field.Name.Equals("Type", StringComparison.OrdinalIgnoreCase) && selectedClass.Name.Equals("PLC", StringComparison.OrdinalIgnoreCase)
                         ? "PLC Type"
                         : string.IsNullOrWhiteSpace(field.LookupTable) ? $"для поля {field.Name}" : field.LookupTable;
                     AddLookupWarning(field.Name, options.Count == 0
@@ -358,7 +342,7 @@ public partial class ProjectModeView
                         : $"{field.Name}={currentLookupValue}: значения нет в списке «{lookupName}».");
                 }
                 if (field.Name.Contains("Type", StringComparison.OrdinalIgnoreCase))
-                    WriteTypeLookupDiagnostic($"COMBO_PREPARED class='{_selectedClass?.Name}' currentKey='{currentLookupValue}' sourceOptions={options.Count} finalOptionsBeforeCurrent={comboOptions.Count}");
+                    WriteTypeLookupDiagnostic($"COMBO_PREPARED class='{selectedClass?.Name}' currentKey='{currentLookupValue}' sourceOptions={options.Count} finalOptionsBeforeCurrent={comboOptions.Count}");
                 // Area is generated/derived by the database. Show its current value as
                 // read-only text; do not offer a lookup combo that could attempt an invalid write.
                 // For other lookups, only add a fallback when the key is genuinely absent.
@@ -366,12 +350,13 @@ public partial class ProjectModeView
                     comboOptions.Add(new LookupOption { Key = currentLookupValue, Display = $"{currentLookupValue} · текущее значение" });
                 if (!isGeneratedArea && comboOptions.Count == 0 && knownLookupField && !string.IsNullOrWhiteSpace(currentLookupValue))
                     comboOptions.Add(new LookupOption { Key = currentLookupValue, Display = currentLookupValue });
-                if (isRegulator && (field.Name.Equals("AI_Number", StringComparison.OrdinalIgnoreCase) ||
-                    field.Name.Equals("AO_Number", StringComparison.OrdinalIgnoreCase)))
+                var signalField = signalFields.FirstOrDefault(signal =>
+                    field.Name.Equals(signal.Field, StringComparison.OrdinalIgnoreCase));
+                if (signalField.Table != null)
                 {
                     var picker = new ComboBox { Tag = field.Name, Height = 30, IsEnabled = false,
                         DisplayMemberPath = nameof(LookupOption.Display), SelectedValuePath = nameof(LookupOption.Key) };
-                    signalPickers.Add(picker);
+                    signalPickers.Add((picker, signalField.Table, signalField.ClassField));
                     editor = picker;
                 }
                 else if (isGeneratedArea || isReadOnlyClassNumber)
@@ -447,6 +432,13 @@ public partial class ProjectModeView
                     box.SetResourceReference(Control.ForegroundProperty, "BrushText");
                     box.SetResourceReference(Control.BorderBrushProperty, "BrushBorder");
                     editor = CreateCardFieldEditor(selectedRow.Table.Columns[field.Name], box, field.DataType);
+                    if (field.Name.Equals("MS_NO", StringComparison.OrdinalIgnoreCase)
+                        || field.Name.Equals("DescriptionL1", StringComparison.OrdinalIgnoreCase)
+                        || field.Name.Equals("DescriptionL2", StringComparison.OrdinalIgnoreCase))
+                        box.TextChanged += (_, _) =>
+                        {
+                            if (IsCurrentRender()) UpdateObjectTypePreviewFromEditors();
+                        };
                 }
                 if (editor is TextBox addressInput && PlcAddressCatalog.IsSuggestedField(field.Name)
                     && selectedClass.PrimaryStorage is { } storage)
@@ -474,11 +466,28 @@ public partial class ProjectModeView
                     };
                 }
                 if (editor is TextBox msTypeInput && MsTypeCatalog.IsField(field.Name) && selectedClass.PrimaryStorage is { } msStorage)
+                {
+                    var previewImages = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                     editor = InputPlaceholder.WithAddressList(msTypeInput, msTypeInput, async () =>
                     {
-                        var values = await MsTypeCatalog.ReadAsync(RequireWorkspace(), msStorage.TableName, selectedClass.ClassNumber.ToString());
-                        return IsCurrentRender() ? values : null;
-                    }, true);
+                        if (!IsCurrentRender()) return null;
+                        var images = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                        var values = await MsTypeCatalog.ReadAsync(RequireWorkspace(), msStorage.TableName,
+                            selectedClass.ClassNumber.ToString(), (type, row) =>
+                            {
+                                var description = ProjectClassCatalog.Read(row, "DescriptionL1") + " "
+                                    + ProjectClassCatalog.Read(row, "DescriptionL2");
+                                var image = GetMsTypePreviewImage(msStorage.TableName, type,
+                                    ProjectClassCatalog.Read(row, "MS_NO"), description, allowGenericValve: false);
+                                if (!images.TryAdd(type, image) && images[type] != image)
+                                    images[type] = null;
+                            });
+                        if (!IsCurrentRender()) return null;
+                        previewImages = images;
+                        return values;
+                    }, true, option => CreateMsTypeMenuHeader(msStorage.TableName, option, previewImages.GetValueOrDefault(option.Key)),
+                        initialMsTypeName: MsTypeCatalog.ReadName(GetText));
+                }
                 if (editor is TextBox plain)
                 {
                     string hint = InputPlaceholder.EmptyHint(new ColumnInfo { DataType = field.DataType ?? "" });
@@ -493,31 +502,17 @@ public partial class ProjectModeView
                 content.Children.Add(rowPanel);
             }
 
-            var section = new StackPanel();
-            var heading = new TextBlock
-            {
-                Text = $"{groupEntry.Key} · {group.Count} полей",
-                FontSize = 11,
-                FontWeight = FontWeights.SemiBold,
-                Margin = new Thickness(0, 0, 0, 9)
-            };
-            heading.SetResourceReference(TextBlock.ForegroundProperty, "BrushText");
-            section.Children.Add(heading);
-            section.Children.Add(content);
-            card.Child = section;
-            Grid.SetColumn(card, 0);
+            var card = CreateObjectGroupCard(groupEntry.Key, group.Count, content);
             Grid.SetRow(card, groupRow++);
             ObjectEditor.Children.Add(card);
         }
 
         if (!IsCurrentRender()) return;
-        foreach (var picker in signalPickers)
+        foreach (var (picker, table, classField) in signalPickers)
         {
             var field = (string)picker.Tag;
-            var classField = field + "_Class";
-            var table = field.Equals("AI_Number", StringComparison.OrdinalIgnoreCase) ? "dbo.AnaIN" : "dbo.AnaOUT";
             var controls = FindEditorControls(ObjectEditor).ToList();
-            FrameworkElement Find(string name) => controls.FirstOrDefault(c => string.Equals(c.Tag as string, name, StringComparison.OrdinalIgnoreCase));
+            FrameworkElement Find(string name) => name == null ? null : controls.FirstOrDefault(c => string.Equals(c.Tag as string, name, StringComparison.OrdinalIgnoreCase));
             string Value(string name) => Find(name) switch
             {
                 TextBox text => text.Text.Trim(),
@@ -529,27 +524,36 @@ public partial class ProjectModeView
             {
                 int request = ++revision;
                 bool Current() => IsCurrentRender() && request == revision;
-                string plc = Value("PLC"), number = Value(classField);
-                bool original = plc == GetText("PLC") && number == GetText(classField);
+                string plc = Value("PLC");
+                string number = classField == null ? null : Value(classField);
+                bool original = plc == GetText("PLC") && (classField == null || number == GetText(classField));
                 string previous = Convert.ToString(picker.SelectedValue);
                 picker.IsEnabled = false;
                 picker.ItemsSource = null;
                 try
                 {
                     var options = new List<LookupOption>();
-                    if (int.TryParse(plc, out int plcId) && int.TryParse(number, out int classId))
+                    int classId = 0;
+                    if (int.TryParse(plc, out int plcId) && (classField == null || int.TryParse(number, out classId)))
                     {
-                        var rows = await AssemblyRowsAsync(RequireWorkspace(), table, new() { ["PLC"] = plcId, ["PLC_Class_Number"] = classId }, Current);
+                        var filters = new Dictionary<string, object> { ["PLC"] = plcId };
+                        if (classField != null) filters["PLC_Class_Number"] = classId;
+                        var rows = await ReadProjectRowsAsync(RequireWorkspace(), table, filters, Current);
                         if (!Current()) return;
                         foreach (var signal in rows)
                         {
-                            string key = Field(signal, "Record"), name = Field(signal, "Name", "Name_L1", "NameL1", "Tag");
-                            if (key.Length > 0) options.Add(new LookupOption { Key = key, Display = name.Length == 0 ? key : $"{key} · {name}" });
+                            var key = ProjectClassCatalog.Read(signal, "Record");
+                            if (key == null) continue;
+                            var name = ProjectClassCatalog.Read(signal, "Name") ?? ProjectClassCatalog.Read(signal, "Name_L1")
+                                ?? ProjectClassCatalog.Read(signal, "NameL1") ?? ProjectClassCatalog.Read(signal, "Tag");
+                            options.Add(new LookupOption { Key = key, Display = LookupOptionDisplayFormatter.FormatLabel(key, name) });
                         }
                     }
                     if (!Current()) return;
                     var choices = LookupOptionRules.KeepUnambiguousKeys(options).ToList();
-                    string selected = original ? GetText(field) : previous;
+                    if (classField == null && selectedRow.Table.Columns[field].AllowDBNull)
+                        choices.Insert(0, new LookupOption { Key = "", Display = "(не задано)" });
+                    string selected = original ? GetText(field) : classField == null ? null : previous;
                     if (original && !string.IsNullOrEmpty(selected) && !choices.Any(o => o.Key == selected))
                         choices.Add(new LookupOption { Key = selected, Display = $"{selected} · текущая ссылка не найдена" });
                     picker.ItemsSource = choices;
@@ -570,84 +574,65 @@ public partial class ProjectModeView
             if (!IsCurrentRender()) return;
         }
         UpdateObjectTypePreviewFromEditors();
-        UpdateLookupWarningsButton();
-        TxtStatus.Text = $"{(offline ? "Offline · " : string.Empty)}{_selectedClass.Name} · показаны все {actualFields.Count} полей · {(offline ? "значения взяты из локального снимка" : "связанные поля — выпадающие списки")}";
+        if (SelectedOverviewItem != null)
+        {
+            _renderedOverviewRow = selectedRow;
+            ApplyAuthorizationUi();
+        }
+        _status = $"{(offline ? "Offline · " : string.Empty)}{selectedClass.Name} · показаны все {actualFields.Count} полей · {(offline ? "значения взяты из локального снимка" : "связанные поля — выпадающие списки")}";
     }
+
+    private static (string Field, string Table, string ClassField)[] GetSignalLookupFields(string table) =>
+        table?.ToUpperInvariant() switch
+        {
+            "DBO.REGLERS" => [("AI_Number", "dbo.AnaIN", "AI_Number_Class"), ("AO_Number", "dbo.AnaOUT", "AO_Number_Class")],
+            "DBO.STATUSES" => [("LSL_Sensor", "dbo.DiscretIN", null), ("LSH_Sensor", "dbo.DiscretIN", null)],
+            _ => []
+        };
 
     private static bool CanUseTypeLookup(IReadOnlyList<LookupOption> options, string currentValue) =>
         options.Count > 0 && (string.IsNullOrWhiteSpace(currentValue) ||
             options.Any(option => string.Equals(option.Key, currentValue, StringComparison.OrdinalIgnoreCase)));
 
-    private void UpdateLookupWarningsButton()
-    {
-        if (BtnLookupWarnings == null) return;
-        BtnLookupWarnings.Visibility = _lookupWarnings.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-        BtnLookupWarnings.Content = $"⚠  Предупреждения: {_lookupWarnings.Count}";
-        BtnLookupWarnings.ToolTip = _lookupWarnings.Count == 0
-            ? null
-            : string.Join(Environment.NewLine, _lookupWarnings);
-    }
+    private static void AddLookupWarning(string fieldName, string message)
+        => SessionTestLog.Trace("СПРАВОЧНИКИ-РЕЖИМ3", $"{fieldName}: {message}");
 
-    private void AddLookupWarning(string fieldName, string message)
-    {
-        _lookupWarnings.Add(message);
-        if (!string.IsNullOrWhiteSpace(fieldName)) _lookupWarningFields.Add(fieldName);
-    }
 
-    private void LookupWarnings_Click(object sender, RoutedEventArgs e)
+    private static Border CreateObjectGroupCard(string group, int fieldCount, Grid content)
     {
-        if (_lookupWarnings.Count == 0) return;
-        var panel = new DockPanel { Margin = new Thickness(18) };
-        var close = new Button { Content = "Закрыть", IsDefault = true, IsCancel = true, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
-        DockPanel.SetDock(close, Dock.Bottom);
-        panel.Children.Add(close);
-        panel.Children.Add(new ScrollViewer
+        var heading = new TextBlock
         {
-            Background = new SolidColorBrush(Color.FromRgb(255, 239, 180)),
-            Content = new TextBlock
-            {
-                Text = string.Join(Environment.NewLine + Environment.NewLine, _lookupWarnings),
-                TextWrapping = TextWrapping.Wrap, Margin = new Thickness(12), LineHeight = 20, Foreground = Brushes.Black
-            },
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
-        });
-        var dialog = new Window
-        {
-            Owner = Window.GetWindow(this), Title = "Предупреждения о связанных значениях",
-            Width = Math.Min(820, SystemParameters.WorkArea.Width),
-            Height = Math.Min(440, SystemParameters.WorkArea.Height),
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content = panel
+            Text = $"{group} · {fieldCount} полей",
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(0, 0, 0, 9)
         };
-        dialog.SetResourceReference(Control.BackgroundProperty, "BrushBase");
-        dialog.ShowDialog();
-        var fieldName = _lookupWarningFields.FirstOrDefault();
-        if (string.IsNullOrWhiteSpace(fieldName)) return;
-        Dispatcher.BeginInvoke(new Action(() =>
+        heading.SetResourceReference(TextBlock.ForegroundProperty, "BrushText");
+        var section = new StackPanel();
+        section.Children.Add(heading);
+        section.Children.Add(content);
+
+        var card = new Border
         {
-            var editor = FindEditorByFieldName(ObjectEditor, fieldName);
-            if (editor == null) return;
-            editor.BringIntoView();
-            if (editor is Control control && control.IsEnabled && control.Focusable) control.Focus();
-        }));
+            Margin = new Thickness(0, 0, 0, 9),
+            Padding = new Thickness(12),
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1),
+            Child = section
+        };
+        card.SetResourceReference(Border.BackgroundProperty, "BrushBase");
+        card.SetResourceReference(Border.BorderBrushProperty, "BrushBorder");
+        return card;
     }
 
-    private static FrameworkElement FindEditorByFieldName(DependencyObject root, string fieldName)
+    private static string ResolveDisplayGroupForObject(string className, string fieldName, string configuredGroup)
     {
-        if (root is FrameworkElement element && element.Tag is string tag && tag.Equals(fieldName, StringComparison.OrdinalIgnoreCase))
-            return element;
-        for (var index = 0; index < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); index++)
-        {
-            var match = FindEditorByFieldName(System.Windows.Media.VisualTreeHelper.GetChild(root, index), fieldName);
-            if (match != null) return match;
-        }
-        return null;
-    }
+        if (className.Equals("Step", StringComparison.OrdinalIgnoreCase) &&
+            fieldName.Equals("Type", StringComparison.OrdinalIgnoreCase))
+            return "Type";
 
-    private string ResolveDisplayGroupForObject(Core.Architecture.FieldDefinition field)
-    {
-        string inferred = Core.Architecture.FieldGroupCatalog.Resolve(_selectedClass.Name, field.Name);
-        string configured = field.Group?.Trim();
+        string inferred = Core.Architecture.FieldGroupCatalog.Resolve(className, fieldName);
+        string configured = configuredGroup?.Trim();
 
         // Legacy schema readers often mark every SQL column as Config. Prefer the
         // engineering catalog for fields that have a known Object/Visual role.
@@ -659,28 +644,10 @@ public partial class ProjectModeView
         return configured;
     }
 
-    private static Dictionary<string, int> GetStepConditionSlots(IEnumerable<string> fieldNames)
+    private static int ObjectGroupOrder(string group, bool isStep = false) => group.ToUpperInvariant() switch
     {
-        var pairs = fieldNames.Select(name => (Name: name, Match: Regex.Match(name,
-                @"^Condition_([0-9]{2})_(Name|Description)_?L([12])$", RegexOptions.IgnoreCase)))
-            .Where(field => field.Match.Success)
-            .GroupBy(field => (Kind: field.Match.Groups[2].Value.ToUpperInvariant(), Number: field.Match.Groups[1].Value))
-            .OrderBy(pair => pair.Key.Kind == "NAME" ? 0 : 1)
-            .ThenBy(pair => pair.Key.Number, StringComparer.Ordinal);
-        var slots = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        int row = 0;
-        foreach (var pair in pairs)
-        {
-            foreach (var language in pair.GroupBy(field => field.Match.Groups[3].Value))
-                slots.Add(language.First().Name, row * 2 + (language.Key == "1" ? 0 : 1));
-            row++;
-        }
-        return slots;
-    }
-
-    private static int ObjectGroupOrder(string group) => group switch
-    {
-        "Object" => 0, "Visual" => 1, "Config" => 2, "Conditions" => 3, "Parameters" => 4, "Прочее" => 100, _ => 50
+        "OBJECT" => 0, "VISUAL" => 1, "TYPE" when isStep => 1, "CONFIG" => 2,
+        "CONDITIONS" => 3, "PARAMETERS" => 4, "ПРОЧЕЕ" => 100, _ => 50
     };
 
     private IReadOnlyList<LookupOption> GetOfflineLookupOptions(Core.Architecture.FieldDefinition field, string className, string sourceTable)
@@ -714,65 +681,69 @@ public partial class ProjectModeView
         return string.Empty;
     }
 
-    private async void SaveObjectWithLookupControlsAsync()
+    private async Task SaveObjectWithLookupControlsAsync()
     {
-        if (_selectedRow == null || _selectedClass?.PrimaryStorage == null) return;
+        var row = _selectedRow;
+        var cls = ObjectCardClass;
+        var overview = SelectedOverviewItem;
+        if (row == null || cls?.PrimaryStorage == null) return;
+        bool offline = _offlineProject != null;
+        var table = cls.PrimaryStorage.TableName;
         try
         {
-            if (string.Equals(_selectedClass.PrimaryStorage.TableName, "dbo.Reglers", StringComparison.OrdinalIgnoreCase))
+            foreach (var (field, _, classField) in GetSignalLookupFields(table))
             {
-                foreach (var field in new[] { "AI_Number", "AO_Number" }.Where(_selectedRow.Table.Columns.Contains))
-                {
-                    var picker = FindEditorControls(ObjectEditor).OfType<ComboBox>().FirstOrDefault(c => string.Equals(c.Tag as string, field, StringComparison.OrdinalIgnoreCase));
-                    if (picker == null || !picker.IsEnabled || (picker.SelectedValue == null && !string.IsNullOrWhiteSpace(GetText(field))))
-                        throw new InvalidOperationException($"Проверьте PLC, класс и выбор сигнала для {field}.");
-                }
-            }
-            if (_offlineProject != null)
-            {
-                var offlineValues = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
-                foreach (var control in FindEditorControls(ObjectEditor))
-                {
-                    if (control.Tag is not string field || !_objects.Columns.Contains(field)) continue;
-                    string text = control switch { TextBox box => box.Text, ComboBox combo => Convert.ToString(combo.SelectedValue) ?? "", _ => null };
-                    offlineValues[field] = ConvertEditorValue(field, text);
-                }
-                var offlineIdentity = await BuildIdentityAsync();
-                var offlineKeyColumns = offlineIdentity.Keys.ToList();
-                if (offlineKeyColumns.Count == 0) throw new InvalidOperationException("Не удалось определить ключ изменяемой записи.");
-                await UpdateAndJournalAsync(_selectedClass.PrimaryStorage.TableName, offlineKeyColumns, offlineIdentity, offlineValues, _selectedRow, $"Изменён объект «{PickName(_selectedRow, _selectedClass)}»");
-                foreach (var pair in offlineValues)
-                    if (_objects.Columns.Contains(pair.Key)) _selectedRow[pair.Key] = pair.Value ?? DBNull.Value;
-                await RenderLookupObjectDetailsAsyncTask();
-                TxtStatus.Text = "Объект сохранён в локальном проекте";
-                ShowActionFeedback($"Изменения объекта «{PickName(_selectedRow, _selectedClass)}» сохранены");
-                return;
+                if (!row.Table.Columns.Contains(field)) continue;
+                var picker = FindEditorControls(ObjectEditor).OfType<ComboBox>().FirstOrDefault(c => string.Equals(c.Tag as string, field, StringComparison.OrdinalIgnoreCase));
+                if (picker == null || !picker.IsEnabled || (picker.SelectedValue == null && !string.IsNullOrWhiteSpace(GetText(field))))
+                    throw new InvalidOperationException(classField == null
+                        ? $"Проверьте PLC и выбор DI для {field}."
+                        : $"Проверьте PLC, класс и выбор сигнала для {field}.");
             }
 
             var values = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
             foreach (var control in FindEditorControls(ObjectEditor))
             {
-                if (control.Tag is not string field || !_objects.Columns.Contains(field)) continue;
+                if (control.Tag is not string field || !row.Table.Columns.Contains(field)) continue;
+                if (overview != null && control is TextBox { IsReadOnly: true }) continue;
                 string text = control switch { TextBox box => box.Text, ComboBox combo => Convert.ToString(combo.SelectedValue) ?? "", _ => null };
-                if (control is ComboBox lookupCombo)
+                if (!offline && control is ComboBox lookupCombo)
                 {
-                    var definition = _selectedClass.Fields.FirstOrDefault(f => f.Name.Equals(field, StringComparison.OrdinalIgnoreCase));
+                    var definition = cls.Fields.FirstOrDefault(f => f.Name.Equals(field, StringComparison.OrdinalIgnoreCase));
                     if (lookupCombo.Items.Count == 0 && definition != null && !definition.Nullable)
                         throw new InvalidOperationException($"Поле «{field}» связано со справочником, но список значений пуст. Сохранение заблокировано.");
                     if (!string.IsNullOrWhiteSpace(text) && !lookupCombo.Items.Cast<object>().OfType<LookupOption>().Any(o => o.Key.Equals(text, StringComparison.OrdinalIgnoreCase)))
                         throw new InvalidOperationException($"Поле «{field}»: выберите существующее значение из справочника.");
                 }
+                if (overview != null && string.Equals(text, GetText(field), StringComparison.Ordinal)) continue;
+                if (overview?.OverviewSchema.Columns.FirstOrDefault(column => column.Name.Equals(field, StringComparison.OrdinalIgnoreCase))
+                    is { } schemaColumn && (schemaColumn.IsReadOnly || schemaColumn.IsComputed || schemaColumn.IsIdentity)) continue;
                 values[field] = ConvertEditorValue(field, text);
             }
-            var identity = await BuildIdentityAsync();
+            if (overview != null && values.Count == 0) return;
+
+            var identity = overview?.OverviewIdentity ?? await BuildIdentityAsync();
+            if (!ReferenceEquals(row, _selectedRow) || !ReferenceEquals(cls, ObjectCardClass)) return;
             var keyColumns = identity.Keys.ToList();
             if (keyColumns.Count == 0) throw new InvalidOperationException("Не удалось определить ключ изменяемой записи.");
-            await UpdateAndJournalAsync(_selectedClass.PrimaryStorage.TableName, keyColumns, identity, values, _selectedRow, $"Изменён объект «{PickName(_selectedRow, _selectedClass)}»");
+            await UpdateAndJournalAsync(table, keyColumns, identity, values, row, $"Изменён объект «{PickName(row, cls)}»");
+            bool orderChanged = values.Any(pair => (ObjectNameColumns.Contains(pair.Key, StringComparer.OrdinalIgnoreCase) ||
+                pair.Key.Equals("Record", StringComparison.OrdinalIgnoreCase) || pair.Key.Equals("PLC", StringComparison.OrdinalIgnoreCase)) &&
+                !Equals(row[pair.Key], pair.Value ?? DBNull.Value));
             foreach (var pair in values)
-                if (_objects.Columns.Contains(pair.Key)) _selectedRow[pair.Key] = pair.Value ?? DBNull.Value;
-            await RenderLookupObjectDetailsAsyncTask();
-            TxtStatus.Text = "Объект сохранён · связанные поля проверены по справочникам";
-            ShowActionFeedback($"Изменения объекта «{PickName(_selectedRow, _selectedClass)}» сохранены");
+                row[pair.Key] = pair.Value ?? DBNull.Value;
+            if (ReferenceEquals(row, _selectedRow))
+            {
+                if (overview != null) UpdateOverviewAfterSave(overview, row, values);
+                else if (orderChanged)
+                {
+                    var rowIndex = _objects.Rows.IndexOf(row);
+                    RefreshObjectListAfterSave(item => item.RowIndex == rowIndex);
+                }
+                BuildObjectEditor();
+            }
+            _status = offline ? "Объект сохранён в локальном проекте" : "Объект сохранён · связанные поля проверены по справочникам";
+            ShowActionFeedback($"Изменения объекта «{PickName(row, cls)}» сохранены");
         }
         catch (Exception ex)
         {
@@ -780,18 +751,12 @@ public partial class ProjectModeView
             Configurator.Infrastructure.ModernDialog.Show(Configurator.Infrastructure.UserErrorMessage.Format(ex), "Сохранение объекта", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
-
-    private async Task RenderLookupObjectDetailsAsyncTask()
-    {
-        await Task.Yield();
-        RenderLookupObjectDetailsAsync();
-    }
-
     private object ConvertEditorValue(string field, string text)
     {
-        if (!_objects.Columns.Contains(field)) return text ?? "";
+        var column = _selectedRow?.Table.Columns[field];
+        if (column == null) return text ?? "";
         if (string.IsNullOrWhiteSpace(text)) return DBNull.Value;
-        var type = Nullable.GetUnderlyingType(_objects.Columns[field].DataType) ?? _objects.Columns[field].DataType;
+        var type = Nullable.GetUnderlyingType(column.DataType) ?? column.DataType;
         try
         {
             if (type == typeof(string)) return text;
@@ -812,7 +777,7 @@ public partial class ProjectModeView
     internal static FrameworkElement CreateCardFieldEditor(DataColumn column, TextBox input, string declaredType = null)
     {
         var info = new ColumnInfo { Name = column.ColumnName, DataType = column.DataType.Name };
-        if (!InputPlaceholder.IsFlag(info))
+        if (!column.ColumnName.Equals("MS_NO", StringComparison.OrdinalIgnoreCase) && !InputPlaceholder.IsFlag(info))
         {
             info.DataType = declaredType ?? "";
             if (!InputPlaceholder.IsFlag(info)) return input;

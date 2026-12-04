@@ -193,7 +193,7 @@ public partial class MatrixCatalogControl : UserControl
             var options = (root.MatrixListRows ?? Array.Empty<MatrixListRow>()).Select(row => new MatrixRecordOption
             {
                 Record = row.Key.Record,
-                Caption = $"{row.Key.Record} · {row.Name_L1}{(MainWindow.HideLanguageField("Name_L2") ? "" : " / " + row.Name_L2)} · DB {row.DB_Number?.ToString(CultureInfo.InvariantCulture) ?? "—"}"
+                Caption = $"{row.Key.Record}. {row.Name_L1}{(MainWindow.HideLanguageField("Name_L2") ? "" : " / " + row.Name_L2)} · DB {row.DB_Number?.ToString(CultureInfo.InvariantCulture) ?? "—"}"
             }).ToList();
             object? previousRecord = _appliedMatrixRecord;
             _suppressSelectionEvents = true;
@@ -722,7 +722,8 @@ public partial class MatrixCatalogControl : UserControl
         var options = data.Rows.Rows.Cast<DataRow>().Select(row => new DeviceGroupOption
         {
             Number = Convert.ToInt32(row["DeviceList"], CultureInfo.InvariantCulture),
-            Caption = $"{Convert.ToInt32(row["DeviceList"], CultureInfo.InvariantCulture)} · {Convert.ToString(row["Name_L1"], CultureInfo.CurrentCulture)}"
+            Caption = LookupOptionDisplayFormatter.FormatLabel(Convert.ToString(row["DeviceList"], CultureInfo.InvariantCulture),
+                Convert.ToString(row["Name_L1"], CultureInfo.CurrentCulture))
         }).ToList();
         _suppressSelectionEvents = true;
         DeviceGroupBox.ItemsSource = options;
@@ -1430,8 +1431,9 @@ public partial class MatrixCatalogControl : UserControl
             {
                 Header = "Класс устройства",
                 SortMemberPath = name,
-                ItemsSource = _deviceClasses,
-                DisplayMemberPath = nameof(MatrixDeviceClassOption.Name),
+                ItemsSource = _deviceClasses.Select(option => new { option.Number,
+                    Label = LookupOptionDisplayFormatter.FormatLabel(option.Number.ToString(CultureInfo.InvariantCulture), option.Name) }),
+                DisplayMemberPath = "Label",
                 SelectedValuePath = nameof(MatrixDeviceClassOption.Number),
                 SelectedValueBinding = new Binding(name) { Mode = BindingMode.TwoWay }
             };

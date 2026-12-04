@@ -306,8 +306,9 @@ public partial class MainWindow
     private void ProjectUndoInput(object sender, PreProcessInputEventArgs input)
     {
         if (input.StagingItem.Input is not KeyEventArgs key || key.RoutedEvent != Keyboard.PreviewKeyDownEvent ||
-            key.Key != Key.Z || Keyboard.Modifiers != ModifierKeys.Control || !_workspaceModeChosen ||
-            UserAuthorizationService.CurrentUser == null || !IsVisible) return;
+            !HotkeySettings.Current.Matches(HotkeyAction.Undo, key) || !_workspaceModeChosen ||
+            UserAuthorizationService.CurrentUser == null || !IsVisible ||
+            System.Windows.Application.Current.Windows.OfType<HotkeysWindow>().Any(window => window.IsActive)) return;
         key.Handled = true;
         if (key.IsRepeat || _undoShortcutPending || _restoringJournalEntry || _compareWindow?.IsApplyingTransfer == true) return;
         _undoShortcutPending = true;

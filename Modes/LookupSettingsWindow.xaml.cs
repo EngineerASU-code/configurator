@@ -280,7 +280,7 @@ public partial class LookupSettingsWindow : Window
 
     private async void DataGrid_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key != Key.Delete || Keyboard.Modifiers != ModifierKeys.None ||
+        if (!HotkeySettings.Current.Matches(HotkeyAction.LookupRowDelete, e) ||
             e.OriginalSource is not DependencyObject source ||
             ItemsControl.ContainerFromElement(DataGrid, source) is not DataGridRow) return;
 

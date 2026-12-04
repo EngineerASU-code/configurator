@@ -18,7 +18,7 @@
             <TextBlock x:Name="ContextText" Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource BrushTextSecondary}"/>
         </Grid>
         <WrapPanel Grid.Row="1" Margin="0,0,0,8">
-            <Button Width="190" Height="36" Padding="4,0" x:Name="AddButton" Content="＋ Добавить" Style="{StaticResource BtnPrimary}" Click="Add_Click"/>
+            <Button Width="190" Height="36" Padding="4,0" x:Name="AddButton" ToolTipService.ShowOnDisabled="True" Content="＋ Добавить" Style="{StaticResource BtnPrimary}" Click="Add_Click"/>
             <Button Width="190" Height="36" Padding="4,0" x:Name="DeleteButton" Content="Удалить строку" Margin="8,0,0,0" Style="{StaticResource BtnSecondary}" Click="Delete_Click"/>
             <Button Width="190" Height="36" Padding="4,0" x:Name="SaveButton" Content="Сохранить" Margin="8,0,0,0" Style="{StaticResource BtnSaveObject}" Click="Save_Click"/>
             <Button Width="190" Height="36" Padding="4,0" x:Name="ToggleRecipeButton" Visibility="Collapsed" Content="Использование в рецепте" ToolTip="Переключить использование выбранного параметра в рецепте"

@@ -1,6 +1,8 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Threading;
 
 namespace Configurator;
 
@@ -75,9 +77,11 @@ internal static class InputPlaceholder
             if (refreshing) return;
             refreshing = true;
             string raw = textBox.Text.Trim();
+            bool isMsNo = col.Name.Equals("MS_NO", StringComparison.OrdinalIgnoreCase);
             bool on = raw.Equals("true", StringComparison.OrdinalIgnoreCase) ||
+                (isMsNo && raw.Equals("NO", StringComparison.OrdinalIgnoreCase)) ||
                 (long.TryParse(raw, out long number) && number != 0);
-            textBox.Text = on ? "1" : "0";
+            if (!isMsNo) textBox.Text = on ? "1" : "0";
             ((RadioButton)halves.Children[0]).IsChecked = !on;
             ((RadioButton)halves.Children[1]).IsChecked = on;
             refreshing = false;
@@ -86,7 +90,7 @@ internal static class InputPlaceholder
         Refresh();
         return frame;
     }
-    internal static Grid WithAddressList(FrameworkElement editor, TextBox input, Func<Task<List<LookupOption>>> load, bool msType = false)
+    internal static Grid WithAddressList(FrameworkElement editor, TextBox input, Func<Task<List<LookupOption>>> load, bool msType = false, Func<LookupOption, FrameworkElement> preview = null, string initialMsTypeName = null)
     {
         var host = new Grid { Width = editor.Width };
         editor.Width = double.NaN;
@@ -98,18 +102,61 @@ internal static class InputPlaceholder
         var button = new Button { Content = "▾", Width = 28, MinWidth = 0, MinHeight = 0, Padding = new Thickness(0), FontSize = 14, ToolTip = msType ? "Значения MS_Type этого класса" : "Свободные адреса выбранного PLC" };
         Grid.SetColumn(button, 1);
         host.Children.Add(button);
+        string initialCode = input.Text;
+        Dictionary<string, string> labels = null;
+        TextBlock caption = null;
+        if (msType)
+        {
+            caption = new TextBlock
+            {
+                IsHitTestVisible = false,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(input.Padding.Left + 3, 0, 5, 0),
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            caption.SetBinding(TextBlock.BackgroundProperty, new System.Windows.Data.Binding(nameof(Control.Background)) { Source = input });
+            caption.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding(nameof(Control.Foreground)) { Source = input });
+            host.Children.Add(caption);
+            input.TextChanged += (_, _) => RefreshCaption();
+            input.IsKeyboardFocusWithinChanged += (_, _) => RefreshCaption();
+            RefreshCaption();
+        }
+
+        void RefreshCaption()
+        {
+            string code = input.Text.Trim();
+            string display = string.Equals(code, initialCode.Trim(), StringComparison.OrdinalIgnoreCase)
+                ? MsTypeCatalog.Format(code, initialMsTypeName) : code;
+            if (string.Equals(display, code, StringComparison.OrdinalIgnoreCase) && labels != null)
+                display = labels.GetValueOrDefault(code, code);
+            caption.Text = display;
+            caption.Visibility = !input.IsKeyboardFocusWithin && display != code ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        async Task<List<LookupOption>> LoadOptionsAsync()
+        {
+            var options = await load();
+            if (caption != null)
+            {
+                labels = options?.ToDictionary(option => option.Key, option => option.Display, StringComparer.OrdinalIgnoreCase);
+                RefreshCaption();
+            }
+            return options;
+        }
+
+        EnableSuggestions(host, input, button, LoadOptionsAsync);
         button.Click += async (_, _) =>
         {
             button.IsEnabled = false;
-            var menu = new ContextMenu { PlacementTarget = host, MaxHeight = 260, MinWidth = host.ActualWidth, VerticalOffset = 3, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+            var menu = new ContextMenu { PlacementTarget = host, MaxHeight = 260, MinWidth = host.ActualWidth, VerticalOffset = 3, Placement = PlacementMode.Bottom };
             menu.SetResourceReference(FrameworkElement.StyleProperty, "AddressChoiceMenu");
             try
             {
-                var options = await load();
+                var options = await LoadOptionsAsync();
                 if (!button.IsLoaded) return;
                 foreach (var option in options ?? new List<LookupOption>())
                 {
-                    var item = new MenuItem { Header = option.Display };
+                    var item = new MenuItem { Header = (object)preview?.Invoke(option) ?? option.Display };
                     item.Click += (_, _) => input.Text = option.Key;
                     menu.Items.Add(item);
                 }
@@ -128,6 +175,120 @@ internal static class InputPlaceholder
             finally { button.IsEnabled = true; }
         };
         return host;
+    }
+
+    private static void EnableSuggestions(Grid host, TextBox input, Button button, Func<Task<List<LookupOption>>> load)
+    {
+        var list = new ListBox { DisplayMemberPath = nameof(LookupOption.Display), Focusable = false };
+        list.SetResourceReference(FrameworkElement.StyleProperty, "AddressSuggestions");
+        var popup = new Popup { PlacementTarget = host, Placement = PlacementMode.Bottom, VerticalOffset = 3, Child = list };
+        host.Children.Add(popup);
+        var delay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        Task<List<LookupOption>> optionsTask = null;
+        int revision = 0;
+
+        void Dismiss()
+        {
+            revision++;
+            delay.Stop();
+            popup.IsOpen = false;
+            optionsTask = null;
+        }
+
+        void ShowMatches(List<LookupOption> options)
+        {
+            string query = input.Text.Trim();
+            var matches = options.Where(option => option.Display.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || option.Key.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
+            list.SelectedIndex = -1;
+            list.ItemsSource = matches;
+            list.MinWidth = host.ActualWidth;
+            popup.IsOpen = matches.Count > 0;
+            if (popup.IsOpen) list.ScrollIntoView(matches[0]);
+        }
+
+        void Choose(LookupOption option)
+        {
+            Dismiss();
+            input.Text = option.Key;
+            input.CaretIndex = input.Text.Length;
+            delay.Stop();
+        }
+
+        delay.Tick += async (_, _) =>
+        {
+            delay.Stop();
+            int request = revision;
+            try
+            {
+                var loading = optionsTask ??= load();
+                var options = await loading;
+                if (request != revision || !input.IsKeyboardFocused) return;
+                if (options is { Count: > 0 }) ShowMatches(options);
+                else optionsTask = null;
+            }
+            catch (Exception ex)
+            {
+                if (request == revision) optionsTask = null;
+                System.Diagnostics.Debug.WriteLine(ex);
+            }
+        };
+        input.TextChanged += (_, _) =>
+        {
+            revision++;
+            delay.Stop();
+            if (!input.IsKeyboardFocused || input.IsReadOnly || !button.IsEnabled || string.IsNullOrWhiteSpace(input.Text))
+            {
+                popup.IsOpen = false;
+                return;
+            }
+
+            if (optionsTask is { IsCompletedSuccessfully: true } && optionsTask.Result is { Count: > 0 } options)
+                ShowMatches(options);
+            else
+                delay.Start();
+        };
+        input.LostKeyboardFocus += (_, _) => Dismiss();
+        input.Unloaded += (_, _) => Dismiss();
+        button.Click += (_, _) => Dismiss();
+
+        input.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape)
+            {
+                e.Handled = popup.IsOpen;
+                Dismiss();
+                return;
+            }
+            if (!popup.IsOpen) return;
+
+            if (e.Key == Key.Enter)
+            {
+                if (list.SelectedItem is LookupOption option)
+                {
+                    Choose(option);
+                    e.Handled = true;
+                }
+                else Dismiss();
+            }
+            else if (e.Key is Key.Up or Key.Down)
+            {
+                int index = list.SelectedIndex;
+                list.SelectedIndex = e.Key == Key.Down
+                    ? Math.Min(index + 1, list.Items.Count - 1)
+                    : index < 0 ? list.Items.Count - 1 : Math.Max(index - 1, 0);
+                list.ScrollIntoView(list.SelectedItem);
+                e.Handled = true;
+            }
+        };
+        list.PreviewMouseLeftButtonUp += (_, e) =>
+        {
+            if (ItemsControl.ContainerFromElement(list, e.OriginalSource as DependencyObject) is ListBoxItem { Content: LookupOption option })
+            {
+                Choose(option);
+                e.Handled = true;
+            }
+        };
     }
 
     public static Grid Wrap(TextBox input, TextBlock hint)

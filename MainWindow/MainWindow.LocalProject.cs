@@ -228,7 +228,10 @@ public partial class MainWindow
             {
                 // Snapshot SQL foreign-key relations and schema metadata as portable project data.
                 // Offline readers use this captured model; they must never re-query SQL Server.
-                var physicalSchema = await new DatabaseArchitectureAnalyzer(_connection.ToConnectionString(database)).AnalyzeAsync();
+                var connectionString = _connection.ToConnectionString(database);
+                var physicalSchema = await new DatabaseArchitectureAnalyzer(connectionString).AnalyzeAsync();
+                project.Architecture[DatabaseExcelExportService.IndexMetadataProperty] =
+                    await DatabaseExcelExportService.CaptureIndexMetadataAsync(connectionString);
                 // Preserve the complete analyzer result, not only the relation list:
                 // tables/columns/keys, physical relations, inferred relations and rule metadata
                 // must travel with the snapshot. Offline consumes this saved model and does not
@@ -524,7 +527,6 @@ private static string BuildStableRecordKey(JsonObject values, IReadOnlyList<stri
             NavFbEditor.IsEnabled = !_offlineSelectionRequired;
             // The active editor is bound below, after the workspace UI state is stable.
             // Do not configure both editors: that would duplicate metadata/object loads.
-            MenuDatabaseExcel.IsEnabled = false;
             CurrentProjectText.IsEnabled = true;
             CurrentProjectText.Content = _openedLocalProject.Manifest.Name + " · Offline";
             _activeVm = null;
@@ -1297,7 +1299,7 @@ private static string BuildStableRecordKey(JsonObject values, IReadOnlyList<stri
             Mode4View.Visibility = modeToRestore == 4 ? Visibility.Visible : Visibility.Collapsed;
             UpdateModeNavigation(modeToRestore);
             NavDatabase.IsEnabled = NavTemplates.IsEnabled = NavProject.IsEnabled = NavFbEditor.IsEnabled = !_offlineSelectionRequired;
-            MenuDatabaseExcel.IsEnabled = !_offlineSelectionRequired && _currentMode == 1;
+            UpdateDatabaseExportAvailability();
             CurrentProjectText.IsEnabled = true;
             CurrentProjectText.Content = string.IsNullOrWhiteSpace(_selectedDbName) ? "не выбран" : _selectedDbName;
             _offlineCurrentDataTable = null;

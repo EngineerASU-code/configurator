@@ -5,29 +5,8 @@
              Background="{DynamicResource BrushBase}"
              PreviewKeyDown="ProjectModeView_PreviewKeyDown">
     <Grid Margin="12,10,12,8">
-        <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-        <Border x:Name="ObjectActionsToolbar" Grid.Row="1" Background="{DynamicResource BrushPanel}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="10" Padding="8" Margin="0,8,0,0">
-            <Grid VerticalAlignment="Center">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <Grid Grid.Column="0" VerticalAlignment="Center" Margin="2,0,8,0">
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                    <Button x:Name="BtnLookupWarnings" Grid.Column="0" Content="⚠  Предупреждения" MinWidth="180" Height="34" Padding="14,3" Background="#FFDF80" Foreground="#473200" BorderBrush="#A97611" Margin="0,0,6,0" FontSize="14" Style="{StaticResource BtnSecondary}" Visibility="Collapsed" Click="LookupWarnings_Click"/>
-                    <Border x:Name="ActionFeedbackIcon" Grid.Column="1" Width="19" Height="19" CornerRadius="10" Background="#228B45" VerticalAlignment="Center" Margin="0,0,6,0" Visibility="Collapsed"><TextBlock x:Name="ActionFeedbackCheck" Text="✓" Foreground="White" FontSize="12" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
-                    <TextBlock x:Name="ActionFeedbackText" Grid.Column="2" Text="Выберите действие" Foreground="{DynamicResource BrushTextSecondary}" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                </Grid>
-                <WrapPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
-                    <Button x:Name="BtnObjectSearch" Content="⌕" Width="34" Height="34" Margin="2,0,4,0" Padding="0" FontSize="18" Style="{StaticResource BtnSecondary}" Click="ObjectSearch_Click" ToolTip="Открыть окно поиска" IsEnabled="False"/>
-                    <Button x:Name="BtnObjectFilter" Width="34" Height="34" Margin="4,0,8,0" Padding="0" Style="{StaticResource BtnSecondary}" Click="ObjectFilterWindow_Click" ToolTip="Фильтр по PLC и Area" IsEnabled="False">
-                        <Grid Width="18" Height="18">
-                            <Path x:Name="FilterIcon" Data="M2,3 H16 L11,9 V14 L7,16 V9 Z" Stretch="Uniform" Stroke="{DynamicResource BrushText}" StrokeThickness="1.5" StrokeLineJoin="Round"/>
-                            <Ellipse x:Name="FilterActiveBadge" Width="10" Height="10" Stroke="White" StrokeThickness="1" HorizontalAlignment="Right" VerticalAlignment="Top" Fill="{DynamicResource BrushAccent}" Visibility="Collapsed"/>
-                        </Grid>
-                    </Button>
-                    <Button x:Name="BtnNewObject" Visibility="Collapsed" Content="＋  Добавить" IsEnabled="False" Width="120" Height="34" FontSize="12" Margin="2,0,4,0" Padding="12,0" Style="{StaticResource BtnPrimary}" Click="NewObject_Click" ToolTip="Добавить новый объект или значение конфигурации"/>
-                </WrapPanel>
-            </Grid>
-        </Border>
-        <Grid Grid.Row="0">
+        <Button x:Name="BtnNewObject" Visibility="Collapsed" Content="＋  Добавить" IsEnabled="False" Width="120" Height="34" FontSize="12" Margin="2,0,4,0" Padding="12,0" Style="{StaticResource BtnPrimary}" Click="NewObject_Click" ToolTip="Добавить новый объект или значение конфигурации"/>
+        <Grid Grid.IsSharedSizeScope="True">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition x:Name="ConfigurationColumn" Width="330"/><ColumnDefinition x:Name="ConfigurationGap" Width="10"/>
                     <ColumnDefinition x:Name="ElementsColumn" Width="390"/><ColumnDefinition x:Name="ElementsGap" Width="10"/>
@@ -51,29 +30,14 @@
                 </Button>
                 </StackPanel>
                 <Border x:Name="ConfigurationPanel" Grid.Column="0" Background="{DynamicResource BrushPanel}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="12" Padding="10">
-                    <DockPanel>
-                        <Button x:Name="ConfigurationHeader" DockPanel.Dock="Top" HorizontalContentAlignment="Stretch" Background="Transparent" BorderThickness="0" Padding="0" ToolTip="Свернуть конфигурацию" Click="NavigationPanel_Click">
-                            <TextBlock Text="Конфигурация" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource BrushText}" Margin="2,2,2,8"/>
-                        </Button>
-                        <ListBox x:Name="ConfigurationList" BorderThickness="0" Background="Transparent" Padding="1" SelectionChanged="ConfigurationList_SelectionChanged" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                            <ListBox.GroupStyle>
-                                <GroupStyle>
-                                    <GroupStyle.HeaderTemplate>
-                                        <DataTemplate>
-                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Margin="4,8,2,3" Foreground="{DynamicResource BrushTextSecondary}"/>
-                                        </DataTemplate>
-                                    </GroupStyle.HeaderTemplate>
-                                </GroupStyle>
-                            </ListBox.GroupStyle>
-                            <ListBox.ItemContainerStyle>
-                                <Style TargetType="ListBoxItem">
+                    <Grid>
+                        <Grid.Resources>
+                            <Style x:Key="ConfigurationItemStyle" TargetType="ListBoxItem">
                                     <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
                                     <Setter Property="Padding" Value="0"/>
                                     <Setter Property="Margin" Value="0,2"/>
                                 </Style>
-                            </ListBox.ItemContainerStyle>
-                            <ListBox.ItemTemplate>
-                                <DataTemplate>
+                            <DataTemplate x:Key="ConfigurationItemTemplate">
                                     <Border x:Name="ConfigItemBorder" Padding="10,8" CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource BrushBorder}" Background="{DynamicResource BrushBase}">
                                         <TextBlock Text="{Binding Title}" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource BrushText}"/>
                                     </Border>
@@ -85,12 +49,6 @@
                                             <Setter TargetName="ConfigItemBorder" Property="BorderThickness" Value="0,1,0,0"/>
                                             <Setter TargetName="ConfigItemBorder" Property="Padding" Value="0"/>
                                         </DataTrigger>
-                                        <DataTrigger Binding="{Binding IsGroup}" Value="True">
-                                            <Setter TargetName="ConfigItemBorder" Property="Background" Value="{DynamicResource BrushBase}"/>
-                                            <Setter TargetName="ConfigItemBorder" Property="Margin" Value="0,0,0,0"/>
-                                            <Setter TargetName="ConfigItemBorder" Property="Padding" Value="10,8"/>
-                                            <Setter TargetName="ConfigItemBorder" Property="BorderThickness" Value="1"/>
-                                        </DataTrigger>
                                         <DataTrigger Binding="{Binding RelativeSource={RelativeSource AncestorType=ListBoxItem}, Path=IsMouseOver}" Value="True">
                                             <Setter TargetName="ConfigItemBorder" Property="Background" Value="{DynamicResource BrushHover}"/>
                                         </DataTrigger>
@@ -101,27 +59,93 @@
                                         </DataTrigger>
                                     </DataTemplate.Triggers>
                                 </DataTemplate>
-                            </ListBox.ItemTemplate>
-                        </ListBox>
-                    </DockPanel>
+                        </Grid.Resources>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" SharedSizeGroup="BrowserHeader"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <Button x:Name="ConfigurationHeader" HorizontalContentAlignment="Stretch" Background="Transparent" BorderThickness="0" Padding="0" ToolTip="Свернуть конфигурацию" Click="NavigationPanel_Click">
+                            <TextBlock Text="Конфигурация" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource BrushText}" Margin="2,2,2,8"/>
+                        </Button>
+                        <StackPanel x:Name="ConfigurationGroups" Grid.Row="1">
+                            <TextBlock x:Name="ZonesHeading" Text="Зоны" FontWeight="SemiBold" Margin="4,2,2,3"
+                                       Foreground="{DynamicResource BrushTextSecondary}"/>
+                            <ListBox x:Name="ZoneList" BorderThickness="0" Background="Transparent" Padding="1"
+                                     ItemContainerStyle="{StaticResource ConfigurationItemStyle}"
+                                     ItemTemplate="{StaticResource ConfigurationItemTemplate}"
+                                     SelectionChanged="ConfigurationList_SelectionChanged"/>
+                            <TextBlock Text="Классы" FontWeight="SemiBold" Margin="4,5,2,3"
+                                       Foreground="{DynamicResource BrushTextSecondary}"/>
+                        </StackPanel>
+                        <ListBox x:Name="ConfigurationList" Grid.Row="2" BorderThickness="0" Background="Transparent" Padding="1"
+                                 ItemContainerStyle="{StaticResource ConfigurationItemStyle}"
+                                 ItemTemplate="{StaticResource ConfigurationItemTemplate}"
+                                 SelectionChanged="ConfigurationList_SelectionChanged" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+                    </Grid>
                 </Border>
 
 
                 <Grid x:Name="ElementsPanel" Grid.Column="2">
                 <Border x:Name="ObjectListPanel" Background="{DynamicResource BrushPanel}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="12" Padding="10">
-                    <DockPanel>
-                        <Button x:Name="ElementsHeader" HorizontalContentAlignment="Stretch" Background="Transparent" BorderThickness="0" Padding="0" ToolTip="Свернуть элементы" Click="NavigationPanel_Click" DockPanel.Dock="Top" Margin="2,2,2,8">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" SharedSizeGroup="BrowserHeader"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <Button x:Name="ElementsHeader" HorizontalContentAlignment="Stretch" Background="Transparent" BorderThickness="0" Padding="0" ToolTip="Свернуть элементы" Click="NavigationPanel_Click" Margin="2,2,2,8">
                             <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <TextBlock x:Name="TxtClassTitle" Text="Объекты" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource BrushText}"/>
                                 <TextBlock x:Name="TxtObjectCount" Grid.Column="1" Text="" FontSize="10" Foreground="{DynamicResource BrushTextSecondary}" VerticalAlignment="Center" Margin="8,0"/>
                             </Grid>
                         </Button>
-                        <ListBox x:Name="ObjectList" SelectionMode="Extended" BorderThickness="0" Background="Transparent" Padding="1" SelectionChanged="ObjectList_SelectionChanged" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <Grid x:Name="ObjectFilters" Grid.Row="1" Margin="2,2,2,8" Visibility="Collapsed">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="10"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <Label Content="Поиск объектов" Target="{Binding ElementName=ObjectNameFilter}" Padding="0,0,0,3"/>
+                                <TextBox x:Name="ObjectNameFilter" Height="36" MaxLength="128" TextChanged="ObjectFilterChanged"
+                                         ToolTip="Начало имени. * — любое число символов, ? — один символ. ~* и ~? ищут сами знаки."/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <Label Content="PLC" Target="{Binding ElementName=ObjectPlcFilter}" Padding="0,0,0,3"/>
+                                <ComboBox x:Name="ObjectPlcFilter" Height="36" IsEditable="True" IsTextSearchEnabled="True"
+                                          StaysOpenOnEdit="True" TextBoxBase.TextChanged="ObjectFilterChanged"
+                                          ToolTip="Введите PLC или выберите его из списка. Пустое поле показывает все PLC."/>
+                            </StackPanel>
+                        </Grid>
+                        <ListBox x:Name="ObjectList" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" SelectionMode="Extended" BorderThickness="0" Background="Transparent" Padding="1" SelectionChanged="ObjectList_SelectionChanged" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <ListBox.Style>
+                                <Style TargetType="ListBox">
+                                    <Setter Property="Grid.Row" Value="2"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Visibility, ElementName=ObjectFilters}" Value="Collapsed">
+                                            <Setter Property="Grid.Row" Value="1"/>
+                                            <Setter Property="Grid.RowSpan" Value="2"/>
+                                            <Setter Property="Margin" Value="0,21,0,0"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ListBox.Style>
                             <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Padding" Value="0"/><Setter Property="Margin" Value="0,2"/></Style></ListBox.ItemContainerStyle>
                             <ListBox.ItemTemplate><DataTemplate>
                                 <Border x:Name="ObjectCard" CornerRadius="8" Padding="10,7" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" Background="{DynamicResource BrushBase}">
                                     <StackPanel>
-                                        <TextBlock Text="{Binding Name}" Foreground="{DynamicResource BrushText}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
+                                        <TextBlock Text="{Binding ListLabel}" Foreground="{DynamicResource BrushText}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding ListLabel}"/>
+                                        <TextBlock Text="{Binding ClassContext}" Foreground="{DynamicResource BrushTextSecondary}"
+                                                   TextTrimming="CharacterEllipsis">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding ClassContext}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
 
                                     </StackPanel>
                                 </Border>
@@ -131,7 +155,7 @@
                                 </DataTemplate.Triggers>
                             </DataTemplate></ListBox.ItemTemplate>
                         </ListBox>
-                    </DockPanel>
+                    </Grid>
                 </Border>
 
                 </Grid>
@@ -150,11 +174,13 @@
                             <Border Grid.Column="1" Background="{DynamicResource BrushSelected}" BorderBrush="{DynamicResource BrushAccent}" BorderThickness="1" CornerRadius="9" Padding="8" Margin="5,0,0,0">
                                 <Grid>
                                     <Image x:Name="ImgObjectTypePreview" Width="122" Height="102" HorizontalAlignment="Center" VerticalAlignment="Center" Stretch="Uniform" Visibility="Collapsed" IsHitTestVisible="False"/>
+                                    <TextBlock x:Name="TxtValvePreviewType" HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                                               FontSize="11" Foreground="{DynamicResource BrushText}" ToolTip="Тип объекта и нормальное положение"/>
                                     <TextBlock x:Name="TxtPreviewGlyph" Text="OBJ" FontSize="29" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource BrushAccent}"/>
                                 </Grid>
                             </Border>
                         </Grid>
-                        <Grid Grid.Row="1" Margin="2,9,2,5"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock Text="Информация объекта" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource BrushText}"/><TextBlock Text="Связанные поля — списки" Grid.Column="1" FontSize="9" Foreground="{DynamicResource BrushTextSecondary}" VerticalAlignment="Center"/></Grid>
+                        <Grid Grid.Row="1" Margin="2,9,2,5"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock Text="Информация объекта" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource BrushText}"/><TextBlock x:Name="ObjectEditorHint" Text="Связанные поля — списки" Grid.Column="1" FontSize="9" Foreground="{DynamicResource BrushTextSecondary}" VerticalAlignment="Center"/></Grid>
                         <ScrollViewer x:Name="ObjectEditorScroll" Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><Grid x:Name="ObjectEditor"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/></Grid.ColumnDefinitions></Grid></ScrollViewer>
                     </Grid>
                 </Border>
@@ -170,23 +196,7 @@
                     </Border>
                     <local:MatrixCatalogControl x:Name="MatrixCatalogEditor" Visibility="Collapsed" />
                 </Grid>
-                <Border Grid.Column="4" CornerRadius="12" Padding="10" Background="{DynamicResource BrushPanel}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1">
-                    <Border.Style><Style TargetType="Border"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers>
-                        <DataTrigger Binding="{Binding SelectedItem.IsObjects, ElementName=ConfigurationList}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
-                    </Style.Triggers></Style></Border.Style>
-                    <Grid>
-                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right"><Button x:Name="AssemblyDeleteButton" Content="Удалить Object…" Style="{StaticResource BtnSecondary}" Click="AssemblyDeleteClick" Padding="12,4" Margin="0,0,8,0"/><Button x:Name="AssemblyCopyButton" HorizontalAlignment="Right" Content="Дублировать Object…" Style="{StaticResource BtnSecondary}" Click="AssemblyCopyClick" Padding="12,4"/></StackPanel>
-                        <TextBlock Grid.Row="1" x:Name="AssemblyTitle" Foreground="{DynamicResource BrushTextSecondary}" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-                            <Viewbox Stretch="Uniform" StretchDirection="DownOnly" VerticalAlignment="Center"><Canvas x:Name="AssemblyCanvas" Width="660" Height="360"/></Viewbox>
-                        </ScrollViewer>
-                    </Grid>
-                </Border>
-
             </Grid>
-        <!-- Hidden compatibility filters retained for existing data/filter helpers. They are no longer shown in Mode 3 UI. -->
-        <StackPanel Visibility="Collapsed"><ComboBox x:Name="CmbPlcFilter" SelectionChanged="ObjectFilter_SelectionChanged"/><ComboBox x:Name="CmbAreaFilter" SelectionChanged="ObjectFilter_SelectionChanged"/></StackPanel>
         <!-- Legacy selector retained only as a hidden compatibility bridge for existing selection handlers. -->
         <ListBox x:Name="ClassList" Visibility="Collapsed" Width="0" Height="0" SelectionChanged="ClassList_SelectionChanged"/>
         <Border x:Name="ProjectUnavailableBanner" Grid.Row="0" Panel.ZIndex="50" Visibility="Collapsed"
@@ -204,7 +214,6 @@
                         VerticalAlignment="Center" Click="SelectProject_Click" Style="{StaticResource BtnSecondary}"/>
             </Grid>
         </Border>
-        <DockPanel Grid.Row="2" Visibility="Collapsed" Margin="3,7,3,0"><TextBlock x:Name="TxtStatus" Text="Выберите класс" Foreground="{DynamicResource BrushTextSecondary}" FontSize="10" TextTrimming="CharacterEllipsis"/></DockPanel>
         <TextBlock x:Name="TxtProjectDatabase" Text="не выбран" Visibility="Collapsed"/>
     </Grid>
 </UserControl>

@@ -7,13 +7,17 @@ namespace Configurator;
 /// <summary>Uses the same visible label rules for lookup rows from Online and Offline sources.</summary>
 internal static class LookupOptionDisplayFormatter
 {
+    public static string FormatLabel(string key, string name) =>
+        string.IsNullOrWhiteSpace(name) || name.Equals(key, StringComparison.OrdinalIgnoreCase) ? key
+        : string.IsNullOrWhiteSpace(key) ? name : $"{key}. {name}";
+
     public static string Format(
         IReadOnlyCollection<string> names,
         Func<string, string> getValue,
         string key,
         string hint,
         bool combineAreaNames,
-        bool useAreaNameLookup, bool isType = false)
+        bool useAreaNameLookup)
     {
         string Name(string candidate) => names.FirstOrDefault(name => name.Equals(candidate, StringComparison.OrdinalIgnoreCase));
         string Value(string candidate)
@@ -39,8 +43,7 @@ internal static class LookupOptionDisplayFormatter
                 var value = getValue(valueColumn) ?? string.Empty;
                 if (!string.IsNullOrWhiteSpace(value))
                 {
-                    if (isType) return value == key ? key : $"{key} · {value}";
-                    display = $"{value}  [{key}]";
+                    display = value;
                     break;
                 }
             }
@@ -53,20 +56,9 @@ internal static class LookupOptionDisplayFormatter
                 .Select(Name).FirstOrDefault(column => column != null);
             string areaLabel = areaLabelColumn == null ? string.Empty : getValue(areaLabelColumn) ?? string.Empty;
             string record = recordColumn == null ? string.Empty : getValue(recordColumn) ?? string.Empty;
-            display = string.IsNullOrWhiteSpace(areaLabel) ? (string.IsNullOrWhiteSpace(record) ? key : record)
-                : string.IsNullOrWhiteSpace(record) ? areaLabel : $"{record}. {areaLabel}";
-        }
-        else if (!combineAreaNames && recordColumn != null)
-        {
-            var nameColumn = new[] { "Name", "NameL1", "Title" }.Select(Name).FirstOrDefault(column => column != null);
-            if (nameColumn != null)
-            {
-                string record = getValue(recordColumn) ?? key;
-                string name = getValue(nameColumn) ?? string.Empty;
-                if (!string.IsNullOrWhiteSpace(name)) display = $"{record} · {name}";
-            }
+            return FormatLabel(string.IsNullOrWhiteSpace(record) ? key : record, areaLabel);
         }
 
-        return display;
+        return FormatLabel(key, display);
     }
 }

@@ -24,7 +24,7 @@
         <Menu Grid.Row="0" Padding="6,0" Background="{DynamicResource BrushPanel}" Foreground="{DynamicResource BrushText}">
             <MenuItem Header="Файл" Style="{StaticResource TopMenuItemStyle}"><MenuItem x:Name="MenuCloseOfflineProject" Header="Закрыть Offline-проект" Click="MenuCloseOfflineProject_Click" IsEnabled="False"/><MenuItem Header="Сформировать лог файл" Click="MenuExportSessionLog_Click"/><Separator/><MenuItem x:Name="MenuSaveLocalCopy" Header="Сохранить локальную копию (.cfgproj)" Click="MenuFileSaveLocalProject_Click"/><Separator/><MenuItem Header="Выход" Click="MenuFileExit_Click"/></MenuItem>
             <MenuItem Header="Вид" Style="{StaticResource TopMenuItemStyle}"><MenuItem x:Name="IntroSetting" Header="Показывать вступительную анимацию" IsCheckable="True" Click="IntroSetting_Click"/><Separator/><MenuItem Header="Тема оформления" Click="MenuViewTheme_Click"/><MenuItem Header="На весь экран" Click="MenuViewFullscreen_Click"/></MenuItem>
-            <MenuItem x:Name="MenuDatabase" Header="База данных" Style="{StaticResource TopMenuItemStyle}" SubmenuOpened="DatabaseMenu_Opened"><MenuItem x:Name="MenuExportProject" Header="Экспорт проекта (SQL backup)" Click="MenuFileExportProject_Click"/><MenuItem x:Name="MenuRestoreDatabase" Header="Импорт проекта (SQL backup)" Click="MenuRestoreDatabase_Click"/><Separator/><MenuItem x:Name="MenuDatabaseExcel" Header="Экспорт выбранной БД в Excel" Click="MenuDatabaseExportExcel_Click"/><Separator/><MenuItem IsEnabled="{Binding IsEnabled, ElementName=MenuDatabaseExcel}" Header="Свободный ввод" Click="MenuDatabaseFreeSql_Click"/><MenuItem x:Name="UnifiedLanguageSetting" Header="Использовать единую ЯС" IsCheckable="True" Click="UnifiedLanguage_Click"/></MenuItem>
+            <MenuItem x:Name="MenuDatabase" Header="База данных" Style="{StaticResource TopMenuItemStyle}" SubmenuOpened="DatabaseMenu_Opened"><MenuItem x:Name="MenuExportProject" Header="Экспорт проекта (SQL backup)" Click="MenuFileExportProject_Click"/><MenuItem x:Name="MenuRestoreDatabase" Header="Импорт проекта (SQL backup)" Click="MenuRestoreDatabase_Click"/><Separator/><MenuItem x:Name="MenuDatabaseExcel" Header="Экспорт таблиц в Excel" Click="MenuDatabaseExportExcel_Click"/><Separator/><MenuItem x:Name="MenuDatabaseFreeSql" Header="Процедуры и функции" Click="MenuDatabaseFreeSql_Click"/><MenuItem x:Name="UnifiedLanguageSetting" Header="Использовать единую ЯС" IsCheckable="True" Click="UnifiedLanguage_Click"/></MenuItem>
             <MenuItem Header="Опции" Style="{StaticResource TopMenuItemStyle}" SubmenuOpened="MenuOptions_SubmenuOpened">
                 <MenuItem x:Name="MenuAddressMap" Header="Карта адресов PLC" Click="MenuAddressMap_Click" Visibility="Collapsed"/>
                 <MenuItem x:Name="MenuCompare" Header="Сравнение проектов" Click="MenuCompare_Click" Visibility="Collapsed"/>
@@ -63,11 +63,27 @@
                         <Button x:Name="CurrentUserText" Content="—" Style="{StaticResource InlineUserTextButton}" Background="Transparent" FontSize="14" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" VerticalContentAlignment="Center" Padding="2,2" Margin="0,1,0,0" ToolTip="Нажмите, чтобы сменить пользователя" Click="MenuSwitchUser_Click" Cursor="Hand"/>
                     </StackPanel>
                 </Border>
-                <Border Grid.Column="1" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="0,0,1,0" Padding="10,0,14,0">
-                    <StackPanel VerticalAlignment="Center">
-                        <DockPanel><Button DockPanel.Dock="Right" x:Name="RowAttemptsButton" Visibility="Collapsed" Content="⚠ Попытки" Click="RowAttempts_Click" ToolTip="Открыть локальные попытки сохранения"/><TextBlock Text="ПОСЛЕДНЕЕ ДЕЙСТВИЕ" Foreground="{DynamicResource BrushTextSecondary}" FontSize="10"/></DockPanel>
-                        <TextBlock x:Name="LastActionText" Text="Нет действий" Margin="2,3,2,2" Foreground="{DynamicResource BrushText}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
-                    </StackPanel>
+                <Border Grid.Column="1" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="0,0,1,0">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="FooterActionLogButton" Style="{StaticResource InlineUserTextButton}"
+                                Background="Transparent" HorizontalAlignment="Stretch" Padding="10,0,14,0"
+                                FontSize="{DynamicResource FontMd}" FontWeight="Normal" Cursor="Hand"
+                                Click="MenuOptionsActionLog_Click" ToolTip="Открыть журнал операций"
+                                AutomationProperties.Name="Открыть журнал операций">
+                            <StackPanel>
+                                <TextBlock Text="ПОСЛЕДНЕЕ ДЕЙСТВИЕ" Foreground="{DynamicResource BrushTextSecondary}" FontSize="10"/>
+                                <TextBlock x:Name="LastActionText" Text="Нет действий" Margin="2,3,2,2"
+                                           TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Grid.Column="1" x:Name="RowAttemptsButton" Visibility="Collapsed" VerticalAlignment="Top"
+                                Margin="0,0,14,0" Content="⚠ Попытки" Click="RowAttempts_Click"
+                                ToolTip="Открыть локальные попытки сохранения"/>
+                    </Grid>
                 </Border>
                 <Border Grid.Column="2" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="0,0,1,0" Padding="10,0,14,0">
                     <StackPanel VerticalAlignment="Center">

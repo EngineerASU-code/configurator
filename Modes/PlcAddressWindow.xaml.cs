@@ -1,6 +1,7 @@
 #nullable enable
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using Configurator.Core.Projects;
 using Configurator.Core.Workspace;
 using Configurator.Infrastructure;
@@ -230,7 +231,7 @@ public partial class PlcAddressWindow : Window
             MinWidth = 500, MinHeight = 350, WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Background = Background };
         var panel = new DockPanel { Margin = new Thickness(18) };
-        var help = new TextBlock { Text = "Выберите назначение, которое нужно изменить, затем свободный совместимый адрес.",
+        var help = new TextBlock { Text = "Выберите назначение, затем введите свободный совместимый адрес или выберите его из списка.",
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) };
         DockPanel.SetDock(help, Dock.Top); panel.Children.Add(help);
         var bottom = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
@@ -240,24 +241,85 @@ public partial class PlcAddressWindow : Window
         bottom.Children.Add(accept); bottom.Children.Add(cancel); DockPanel.SetDock(bottom, Dock.Bottom); panel.Children.Add(bottom);
         var note = new TextBlock { Text = "Выберите назначение. Изменение доступно для одного адреса в редактируемом поле со стабильным ключом.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
         DockPanel.SetDock(note, Dock.Bottom); panel.Children.Add(note);
-        var choices = new ComboBox { Margin = new Thickness(0, 10, 0, 0), MinWidth = 180 };
+        var choices = new ComboBox { Margin = new Thickness(0, 10, 0, 0), MinWidth = 180, IsEnabled = false,
+            IsEditable = true, IsTextSearchEnabled = false, IsSynchronizedWithCurrentItem = false, StaysOpenOnEdit = true };
+        TextSearch.SetTextPath(choices, nameof(PlcAddressMap.Destination.Value));
+        System.Windows.Automation.AutomationProperties.SetName(choices, "Новый адрес");
         DockPanel.SetDock(choices, Dock.Bottom); panel.Children.Add(choices);
         var owners = new ListBox { ItemsSource = cell.Owners };
         panel.Children.Add(owners); dialog.Content = panel;
         AddressOwner? selectedOwner = null;
+        PlcAddressMap.Destination? destination = null;
+        ListCollectionView? suggestions = null;
+        var updatingChoices = false;
+        const string addressHint = "Новый адрес должен быть свободным и иметь ту же область и ширину.";
         owners.SelectionChanged += (_, _) =>
         {
+            updatingChoices = true;
             selectedOwner = owners.SelectedItem is string text ? map.FindOwner(text) : null;
-            choices.ItemsSource = selectedOwner == null ? null : map.FreeAddresses(selectedOwner, cell.Area)
+            var addresses = selectedOwner == null ? new List<PlcAddressMap.Destination>() : map.FreeAddresses(selectedOwner, cell.Area)
                 .Select(value => PlcAddressMap.DescribeAddress(value, cell.Area, selectedOwner.Analog)).ToList();
-            choices.SelectedIndex = choices.Items.Count > 0 ? 0 : -1;
-            note.Text = choices.Items.Count > 0 ? "Показаны первые доступные адреса той же области и ширины." : "Для этого назначения подходящие адреса недоступны: проверьте поле, ключ и формат адреса.";
-            accept.IsEnabled = choices.SelectedItem != null;
+            suggestions = new ListCollectionView(addresses);
+            choices.IsDropDownOpen = false;
+            choices.ItemsSource = suggestions;
+            choices.Text = string.Empty;
+            choices.SelectedIndex = addresses.Count > 0 ? 0 : -1;
+            accept.IsEnabled = choices.IsEnabled = addresses.Count > 0;
+            note.Text = choices.IsEnabled ? addressHint : "Для этого назначения подходящие адреса недоступны: проверьте поле, ключ и формат адреса.";
+            updatingChoices = false;
         };
-        choices.SelectionChanged += (_, _) => accept.IsEnabled = selectedOwner != null && choices.SelectedItem != null;
+        choices.AddHandler(TextBox.TextChangedEvent, new TextChangedEventHandler((_, e) =>
+        {
+            if (updatingChoices || suggestions == null || e.OriginalSource is not TextBox editor) return;
+
+            var text = editor.Text;
+            var query = text.Trim();
+            accept.IsEnabled = choices.IsEnabled && query.Length > 0;
+            note.Text = addressHint;
+            if (choices.SelectedItem is PlcAddressMap.Destination selected && text == selected.Value) return;
+
+            // Clearing the WPF selection can also clear the text that triggered the filter.
+            var caret = editor.CaretIndex;
+            updatingChoices = true;
+            choices.SelectedIndex = -1;
+            suggestions.Filter = query.Length == 0 ? null : item =>
+                ((PlcAddressMap.Destination)item).Label.Contains(query, StringComparison.OrdinalIgnoreCase);
+            choices.Text = text;
+            choices.IsDropDownOpen = editor.IsKeyboardFocused && query.Length > 0 && !suggestions.IsEmpty;
+            editor.CaretIndex = caret;
+            updatingChoices = false;
+        }));
+        choices.DropDownOpened += (_, _) =>
+        {
+            if (suggestions != null && choices.SelectedItem != null) suggestions.Filter = null;
+        };
         if (preferredOwner != null) owners.SelectedItem = preferredOwner;
-        accept.Click += (_, _) => dialog.DialogResult = true;
-        if (dialog.ShowDialog() != true || selectedOwner == null || choices.SelectedItem is not PlcAddressMap.Destination destination) return;
+        accept.Click += (_, _) =>
+        {
+            if (selectedOwner == null) return;
+            var address = choices.Text.Trim();
+            if (choices.SelectedItem is PlcAddressMap.Destination selected && address == selected.Value)
+            {
+                destination = selected;
+            }
+            else
+            {
+                try
+                {
+                    if (!PlcAddressMap.IsSingleAddress(address))
+                        throw new InvalidOperationException("Укажите один совместимый адрес.");
+                    PlcAddressReassignment.ValidateMove(map, selectedOwner, address);
+                    destination = PlcAddressMap.DescribeAddress(address, cell.Area, selectedOwner.Analog);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    note.Text = ex.Message;
+                    return;
+                }
+            }
+            dialog.DialogResult = true;
+        };
+        if (dialog.ShowDialog() != true || selectedOwner == null || destination == null) return;
         var origin = PlcAddressMap.DescribeAddress(selectedOwner.Raw, cell.Area, selectedOwner.Analog);
         if (MessageBox.Show(this, $"Изменить адрес назначения «{selectedOwner.Display}» с «{origin}» на «{destination}»?",
             "Подтверждение изменения", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;

@@ -10,15 +10,6 @@
             <Setter Property="VerticalContentAlignment" Value="Center"/>
             <Setter Property="HorizontalContentAlignment" Value="Center"/>
         </Style>
-        <Style x:Key="ColumnFilterButton" TargetType="Button" BasedOn="{StaticResource BtnCompact}">
-            <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="BorderThickness" Value="0"/>
-            <Style.Triggers>
-                <Trigger Property="IsKeyboardFocused" Value="True">
-                    <Setter Property="Foreground" Value="{DynamicResource BrushAccent}"/>
-                </Trigger>
-            </Style.Triggers>
-        </Style>
     </UserControl.Resources>
     <Grid Background="{DynamicResource BrushBase}" Margin="24,20,24,16">
         <Grid.RowDefinitions>

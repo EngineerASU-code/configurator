@@ -18,30 +18,30 @@ public partial class MainWindow
 
     private async void DataTableGrid_ClipboardKeyDown(object sender, KeyEventArgs e)
     {
-        if (_currentMode == 1 && e.Key == Key.Delete && Keyboard.Modifiers == ModifierKeys.None &&
-            sender is DataGrid tableGrid && e.OriginalSource is DependencyObject source &&
-            ItemsControl.ContainerFromElement(tableGrid, source) is DataGridRow)
+        if (_currentMode != 1 || sender is not DataGrid grid) return;
+
+        var shortcuts = HotkeySettings.Current;
+        bool onRow = e.OriginalSource is DependencyObject source && ItemsControl.ContainerFromElement(grid, source) is DataGridRow;
+        if (onRow && shortcuts.Matches(HotkeyAction.TableDelete, e))
         {
             e.Handled = true;
             if (!e.IsRepeat) await DeleteSelectedTableRowsAsync();
             return;
         }
 
-        if (_currentMode == 1 && Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.D &&
-            sender is DataGrid duplicateGrid && e.OriginalSource is DependencyObject duplicateSource &&
-            ItemsControl.ContainerFromElement(duplicateGrid, duplicateSource) is DataGridRow)
+        if (onRow && shortcuts.Matches(HotkeyAction.TableDuplicate, e))
         {
             e.Handled = true;
             if (!e.IsRepeat && !_tablePasteInProgress && !_tableDeleteInProgress &&
-                duplicateGrid.SelectedItems.Count == 1 && _rightPanel.BtnDuplicate.IsEnabled)
+                grid.SelectedItems.Count == 1 && _rightPanel.BtnDuplicate.IsEnabled)
                 BtnDuplicate_Click(sender, e);
             return;
         }
 
-        if (_currentMode != 1 || Keyboard.Modifiers != ModifierKeys.Control || e.Key is not (Key.C or Key.V))
-            return;
+        bool paste = shortcuts.Matches(HotkeyAction.TablePaste, e);
+        if (!paste && !shortcuts.Matches(HotkeyAction.TableCopy, e)) return;
         e.Handled = true;
-        await UseTableClipboardAsync((DataGrid)sender, e.Key);
+        await UseTableClipboardAsync(grid, paste);
     }
 
     private void OpenTableRowMenu(object sender, MouseButtonEventArgs e)
@@ -55,24 +55,25 @@ public partial class MainWindow
         grid.CurrentCell = new DataGridCellInfo(row.Item, cell.Column);
         var menu = new ContextMenu { PlacementTarget = cell, Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint };
         bool ready = !_tableDeleteInProgress && !_tablePasteInProgress;
-        void Add(string title, bool enabled, RoutedEventHandler action)
+        void Add(string title, bool enabled, RoutedEventHandler action, HotkeyAction shortcut)
         {
-            var item = new MenuItem { Header = title, IsEnabled = ready && enabled };
+            var item = new MenuItem { Header = title, IsEnabled = ready && enabled,
+                InputGestureText = HotkeySettings.Current[shortcut].ToString() };
             item.Click += action;
             menu.Items.Add(item);
         }
-        Add("Добавить", _rightPanel.BtnAdd.IsEnabled, BtnAdd_Click);
-        Add("Дублировать", grid.SelectedItems.Count == 1 && _rightPanel.BtnDuplicate.IsEnabled, BtnDuplicate_Click);
-        Add("Копировать", grid.SelectedItems.Count > 0, async (_, _) => await UseTableClipboardAsync(grid, Key.C));
-        Add("Вставить", _rightPanel.BtnAdd.IsEnabled || _rightPanel.BtnUpdate.IsEnabled, async (_, _) => await UseTableClipboardAsync(grid, Key.V));
-        Add("Удалить", _rightPanel.BtnDelete.IsEnabled, BtnDelete_Click);
+        Add("Добавить", _rightPanel.BtnAdd.IsEnabled, BtnAdd_Click, HotkeyAction.TableAdd);
+        Add("Дублировать", grid.SelectedItems.Count == 1 && _rightPanel.BtnDuplicate.IsEnabled, BtnDuplicate_Click, HotkeyAction.TableDuplicate);
+        Add("Копировать", grid.SelectedItems.Count > 0, async (_, _) => await UseTableClipboardAsync(grid, paste: false), HotkeyAction.TableCopy);
+        Add("Вставить", _rightPanel.BtnAdd.IsEnabled || _rightPanel.BtnUpdate.IsEnabled, async (_, _) => await UseTableClipboardAsync(grid, paste: true), HotkeyAction.TablePaste);
+        Add("Удалить", _rightPanel.BtnDelete.IsEnabled, BtnDelete_Click, HotkeyAction.TableDelete);
         menu.IsOpen = true;
     }
 
-    private async Task UseTableClipboardAsync(DataGrid grid, Key key)
+    private async Task UseTableClipboardAsync(DataGrid grid, bool paste)
     {
         if (!UserAuthorizationService.Has(Permission.Mode1View) || _tablePasteInProgress ||
-            (key == Key.V && _tableDeleteInProgress) ||
+            (paste && _tableDeleteInProgress) ||
             grid.ItemsSource is not DataView view)
             return;
 
@@ -81,7 +82,7 @@ public partial class MainWindow
         var names = visible.Select(c => c.SortMemberPath).ToArray();
         try
         {
-            if (key == Key.C)
+            if (!paste)
             {
                 var selected = grid.SelectedItems.OfType<DataRowView>().ToHashSet();
                 if (selected.Count > 0)
@@ -113,7 +114,7 @@ public partial class MainWindow
         }
         finally
         {
-            if (key == Key.V) _tablePasteInProgress = false;
+            if (paste) _tablePasteInProgress = false;
         }
     }
 

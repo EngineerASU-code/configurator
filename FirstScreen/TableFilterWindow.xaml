@@ -16,8 +16,18 @@
                 </DataTemplate>
             </ComboBox.ItemTemplate>
         </ComboBox>
-        <TextBox x:Name="TxtValue" Margin="0,8,0,0" MinHeight="34"
-                 ToolTip="Значение фильтра" AutomationProperties.Name="Значение фильтра"/>
+        <ComboBox x:Name="TxtValue" Margin="0,8,0,0" MinHeight="34" MaxDropDownHeight="300"
+                  IsEditable="True" IsTextSearchEnabled="False" StaysOpenOnEdit="True"
+                  ToolTip="Выберите значение столбца или введите своё"
+                  AutomationProperties.Name="Значение фильтра">
+            <ComboBox.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <VirtualizingStackPanel VirtualizingPanel.VirtualizationMode="Recycling"/>
+                </ItemsPanelTemplate>
+            </ComboBox.ItemsPanel>
+        </ComboBox>
+        <TextBlock x:Name="ValuesStatus" Visibility="Collapsed" Margin="0,4,0,0"
+                   Foreground="{DynamicResource BrushTextSecondary}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
         <TextBlock Text="Сортировка" Margin="0,16,0,5" Foreground="{DynamicResource BrushText}"/>
         <ComboBox x:Name="CmbSort" AutomationProperties.Name="Сортировка"/>
         <TextBlock x:Name="ErrorText" Margin="0,8,0,0" TextWrapping="Wrap"

@@ -371,21 +371,6 @@ public sealed class OfflineProjectDataSource : IProjectDataSource, IProjectCrudD
         return type switch { "tinyint" => number is >= 0 and <= byte.MaxValue, "smallint" => number is >= short.MinValue and <= short.MaxValue, "int" => number is >= int.MinValue and <= int.MaxValue, _ => true };
     }
 
-    /// <summary>Upserts a record in the local project only.</summary>
-    internal void UpdateAssemblySnapshotField(ProjectRecord row, string field, int value)
-    {
-        ProjectWriteGuard.EnsureDataTableWritable(row.TableName);
-        var schema = GetSchema(row.TableName) ?? throw new InvalidOperationException("Отсутствует схема таблицы.");
-        var rows = GetRecords(row.TableName);
-        if (!_suspendNotifications || !rows.Any(r => ReferenceEquals(r,row)))
-            throw new InvalidOperationException("Строка снимка больше недоступна.");
-        ValidateValues(schema,new Dictionary<string,object?> { [field]=value },false,null);
-        var updated = (System.Text.Json.Nodes.JsonObject)row.Values.DeepClone();
-        updated[field] = value;
-        row.Values = updated;
-        Touch();
-    }
-
     private async Task<IReadOnlyList<IReadOnlyDictionary<string, object?>>> CreateLegacyDsvBatchAsync(
         ProjectTableSchema schema, IReadOnlyList<IReadOnlyDictionary<string, object?>> records, CancellationToken ct)
     {
@@ -402,7 +387,7 @@ public sealed class OfflineProjectDataSource : IProjectDataSource, IProjectCrudD
                 if (!used.Add(BuildKey(schema, keys, record)))
                     throw new InvalidOperationException("Record DSV уже занят в выбранном PLC и классе.");
                 var values = new Dictionary<string,object?>(record, StringComparer.OrdinalIgnoreCase);
-                InsertAssemblySnapshotRow(schema, values);
+                InsertLegacyDsvSnapshotRow(schema, values);
                 snapshots.Add(values);
             }
             return Task.CompletedTask;
@@ -410,7 +395,7 @@ public sealed class OfflineProjectDataSource : IProjectDataSource, IProjectCrudD
         return snapshots;
     }
 
-    internal void InsertAssemblySnapshotRow(ProjectTableSchema schema, Dictionary<string,object?> values)
+    private void InsertLegacyDsvSnapshotRow(ProjectTableSchema schema, Dictionary<string,object?> values)
     {
         if (!_suspendNotifications) throw new InvalidOperationException("Для копирования нужна транзакция снимка.");
         ProjectWriteGuard.EnsureDataTableWritable(schema.TableName);

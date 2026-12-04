@@ -99,6 +99,16 @@
         <Setter Property="FontSize" Value="12"/>
     </Style>
 
+    <Style x:Key="ColumnFilterButton" TargetType="Button" BasedOn="{StaticResource BtnCompact}">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Style.Triggers>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter Property="Foreground" Value="{DynamicResource BrushAccent}"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
     <Style TargetType="Button" BasedOn="{StaticResource BtnSecondary}"/>
 
     <!-- Inline clickable user label: retains TextBlock-like appearance and does not stretch across the status bar. -->
@@ -192,6 +202,10 @@
                                 ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"
                                 TextElement.Foreground="{TemplateBinding Foreground}"
                                 TextElement.FontSize="{TemplateBinding FontSize}"/>
+                            <TextBox x:Name="PART_EditableTextBox" Grid.Column="0" Visibility="Collapsed"
+                                     Padding="{TemplateBinding Padding}" Background="Transparent" BorderThickness="0"
+                                     Foreground="{TemplateBinding Foreground}" FontSize="{TemplateBinding FontSize}"
+                                     VerticalContentAlignment="Center" IsReadOnly="{TemplateBinding IsReadOnly}"/>
                         </Grid>
                         <Popup x:Name="PART_Popup" Placement="Bottom" AllowsTransparency="True"
                                Focusable="False" IsOpen="{TemplateBinding IsDropDownOpen}"
@@ -209,6 +223,10 @@
                         </Popup>
                     </Grid>
                     <ControlTemplate.Triggers>
+                        <Trigger Property="IsEditable" Value="True">
+                            <Setter TargetName="SelectionPresenter" Property="Visibility" Value="Collapsed"/>
+                            <Setter TargetName="PART_EditableTextBox" Property="Visibility" Value="Visible"/>
+                        </Trigger>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="ComboBorder" Property="BorderBrush" Value="{DynamicResource BrushComboBoxBorderHover}"/>
                         </Trigger>
@@ -580,6 +598,42 @@
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="AddressSuggestions" TargetType="ListBox">
+        <Setter Property="MaxHeight" Value="260"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="Background" Value="{DynamicResource BrushComboBoxPopupBackground}"/>
+        <Setter Property="Foreground" Value="{DynamicResource BrushComboBoxPopupForeground}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource BrushComboBoxBorder}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+        <Setter Property="ItemContainerStyle">
+            <Setter.Value>
+                <Style TargetType="ListBoxItem">
+                    <Setter Property="Focusable" Value="False"/>
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="ListBoxItem">
+                                <Border Background="{TemplateBinding Background}" Padding="10,5">
+                                    <TextBlock Text="{Binding Display}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Display}"/>
+                                </Border>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                    <Setter Property="Background" Value="Transparent"/>
+                    <Style.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter Property="Background" Value="{DynamicResource BrushComboBoxItemHoverBackground}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource BrushComboBoxItemHoverForeground}"/>
+                        </Trigger>
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter Property="Background" Value="{DynamicResource BrushComboBoxItemSelectedBackground}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource BrushComboBoxItemSelectedForeground}"/>
+                        </Trigger>
+                    </Style.Triggers>
+                </Style>
             </Setter.Value>
         </Setter>
     </Style>

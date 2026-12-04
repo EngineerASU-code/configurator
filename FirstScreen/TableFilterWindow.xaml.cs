@@ -14,7 +14,8 @@ public partial class TableFilterWindow : Window
     internal TableFilter Result { get; private set; }
     internal TableColumnSort Sort { get; private set; }
 
-    internal TableFilterWindow(ColumnInfo column, TableFilter current, TableColumnSort sort)
+    internal TableFilterWindow(ColumnInfo column, TableFilter current, TableColumnSort sort,
+        IEnumerable<string> values, Func<CancellationToken, Task<List<string>>> loadValues = null)
     {
         _column = column;
         InitializeComponent();
@@ -36,9 +37,48 @@ public partial class TableFilterWindow : Window
         CmbOperator.ItemsSource = operators;
         CmbOperator.SelectedValue = current?.Operator ?? "";
         if (CmbOperator.SelectedIndex < 0) CmbOperator.SelectedIndex = 0;
+        SetValues(values);
         TxtValue.Text = current?.Value ?? "";
+        if (loadValues != null)
+            Loaded += async (_, _) => await LoadValuesAsync(loadValues);
         CmbSort.ItemsSource = new[] { "Без сортировки", "По возрастанию", "По убыванию" };
         CmbSort.SelectedIndex = sort == null ? 0 : sort.Direction == ListSortDirection.Ascending ? 1 : 2;
+    }
+
+    private void SetValues(IEnumerable<string> values)
+    {
+        var input = TxtValue.Text;
+        TxtValue.ItemsSource = values.Where(value => !string.IsNullOrWhiteSpace(value))
+            .Distinct(StringComparer.Ordinal).OrderBy(value => value, StringComparer.CurrentCulture).ToArray();
+        TxtValue.Text = input;
+    }
+
+    private async Task LoadValuesAsync(Func<CancellationToken, Task<List<string>>> loadValues)
+    {
+        using var cancellation = new CancellationTokenSource();
+        void Cancel(object sender, EventArgs e) => cancellation.Cancel();
+
+        Closed += Cancel;
+        ValuesStatus.Text = "Загружаются значения столбца…";
+        ValuesStatus.Visibility = Visibility.Visible;
+        try
+        {
+            var values = await loadValues(cancellation.Token);
+            if (cancellation.IsCancellationRequested) return;
+            SetValues(values);
+            ValuesStatus.Visibility = Visibility.Collapsed;
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine(ex);
+            if (!cancellation.IsCancellationRequested)
+                ValuesStatus.Text = "В списке доступны значения с текущей страницы.";
+        }
+        finally
+        {
+            Closed -= Cancel;
+        }
     }
 
     private void CmbOperator_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -50,7 +90,8 @@ public partial class TableFilterWindow : Window
     private void BtnApply_Click(object sender, RoutedEventArgs e)
     {
         var op = CmbOperator.SelectedValue as string ?? "";
-        string value = TxtValue.Text.Trim();
+        string value = !_typedComparison && TxtValue.SelectedItem is string selected && selected == TxtValue.Text
+            ? selected : TxtValue.Text.Trim();
         object typedValue = null;
         if (TxtValue.IsEnabled)
         {

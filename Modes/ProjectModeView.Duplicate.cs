@@ -71,7 +71,7 @@ public partial class ProjectModeView
                     !column.Name.Equals("Record", StringComparison.OrdinalIgnoreCase))
                     draft[column.Name] = original[column.Name];
 
-            async Task<List<ProjectRecord>> ReadExistingAsync() => await AssemblyRowsAsync(workspace, table, new(), Current);
+            async Task<List<ProjectRecord>> ReadExistingAsync() => await ReadProjectRowsAsync(workspace, table, new(), Current);
             var existing = await ReadExistingAsync();
             if (!Current()) return;
             if (drafts.Columns.Contains("Record"))
@@ -178,7 +178,7 @@ public partial class ProjectModeView
         }
     }
 
-    private async void PasteCopiedObject()
+    private async Task PasteCopiedObjectAsync()
     {
         if (_copiedObject is not { } copy || !SupportsObjectCopy || !BtnNewObject.IsEnabled) return;
         try
@@ -229,7 +229,7 @@ public partial class ProjectModeView
             {
                 var occupied = new List<IReadOnlyDictionary<string, object?>>();
                 if (!columns.Any(c => c.Name.Equals("Record", StringComparison.OrdinalIgnoreCase))) return occupied;
-                var records = await AssemblyRowsAsync(workspace, tableName, new(), Current);
+                var records = await ReadProjectRowsAsync(workspace, tableName, new(), Current);
                 foreach (var record in records)
                     occupied.Add(record.Values.ToDictionary(p => p.Key, p => (object?)p.Value?.ToString(), StringComparer.OrdinalIgnoreCase));
                 return occupied;
@@ -307,9 +307,9 @@ public partial class ProjectModeView
                 };
             }
             var groups = drafts.Columns.Cast<DataColumn>()
-                .GroupBy(column => ResolveDisplayGroupForObject(selectedClass.Fields.FirstOrDefault(f =>
+                .GroupBy(column => ResolveDisplayGroupForObject(selectedClass.Name, column.ColumnName, selectedClass.Fields.FirstOrDefault(f =>
                     f.Name.Equals(column.ColumnName, StringComparison.OrdinalIgnoreCase))
-                    ?? new Core.Architecture.FieldDefinition { Name = column.ColumnName, Group = "Прочее" }),
+                    ?.Group ?? "Прочее"),
                     StringComparer.OrdinalIgnoreCase)
                 .OrderBy(g => ObjectGroupOrder(g.Key))
                 .ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
@@ -351,7 +351,7 @@ public partial class ProjectModeView
             if (generation != _workspaceGeneration) return;
             await SelectDuplicatedObjectAsync(key.ToDictionary(p => p.Key, p => (object?)p.Value, StringComparer.OrdinalIgnoreCase), tableName, workspace, generation);
             if (generation != _workspaceGeneration) return;
-            TxtStatus.Text = offlineProject == null ? "Объект продублирован" : "Объект скопирован в локальном проекте";
+            _status = offlineProject == null ? "Объект продублирован" : "Объект скопирован в локальном проекте";
             ShowActionFeedback(description);
         }
         catch (Exception ex)
@@ -381,8 +381,6 @@ public partial class ProjectModeView
         IProjectWorkspace workspace, int generation)
     {
         if (key.Count == 0 || key.Keys.Any(column => !_objects.Columns.Contains(column))) return;
-        CmbPlcFilter.SelectedIndex = 0;
-        CmbAreaFilter.SelectedIndex = 0;
         if (!_objects.Rows.Cast<DataRow>().Any(row => HasKey(row, key)))
         {
             var page = await workspace.ReadPageAsync(new ProjectReadQuery
@@ -404,9 +402,8 @@ public partial class ProjectModeView
                 created[column] = JsonSerializer.Deserialize(node.ToJsonString(), column.DataType) ?? DBNull.Value;
             }
             _objects.Rows.Add(created);
-            RebuildObjectFilters();
         }
-        ApplyObjectFilters();
+        RefreshObjectList();
         var match = _objects.Rows.Cast<DataRow>().FirstOrDefault(row => HasKey(row, key));
         if (match == null) return;
         var rowIndex = _objects.Rows.IndexOf(match);

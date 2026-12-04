@@ -10,14 +10,17 @@ namespace Configurator;
 
 public sealed partial class ProgramManagementRepository
 {
+    private const string ProgramTypesTable = "dbo.Prog_Types";
+
+    internal Task<DataTable> GetProgramTypeLayoutAsync(object type, CancellationToken ct = default)
+        => GetScopedTableAsync(ProgramTypesTable, new Dictionary<string, object> { ["Record"] = type }, ct);
+
     internal async Task<(string Content, int SkippedDefaults)> BuildAwlAsync(ProgramContext context, CancellationToken ct = default)
     {
         var programScope = Context(context.PlcValue, context.ClassNumberValue);
         programScope["Record"] = context.RecordValue;
         var program = RequireSingle(await GetScopedTableAsync(ProgramTable, programScope, ct), ProgramTable);
-        const string typesTable = "dbo.Prog_Types";
-        var layout = RequireSingle(await GetScopedTableAsync(typesTable,
-            new Dictionary<string, object> { ["Record"] = program["Type"] }, ct), typesTable);
+        var layout = RequireSingle(await GetProgramTypeLayoutAsync(program["Type"], ct), ProgramTypesTable);
 
         var sequenceContext = new ProgramContext
         {

@@ -44,7 +44,7 @@
                         <Button Width="190" Height="36" Padding="4,0" x:Name="AddStepButton" Content="＋ Шаг" ToolTip="Добавить существующий шаг в выбранную последовательность." Style="{StaticResource BtnPrimary}" Margin="2" Click="AddStepButton_Click" />
                         <Button Width="190" Height="36" Padding="4,0" x:Name="DeleteProgramButton" Content="Удалить программу" Margin="2" Click="DeleteProgramButton_Click" />
                         <Button Width="190" Height="36" Padding="4,0" x:Name="DeleteSequenceButton" Content="Удалить последовательность" Margin="2" Click="DeleteSequenceButton_Click" />
-                        <Button Width="190" Height="36" Padding="4,0" x:Name="DeleteStepButton" Content="Удалить вхождение" ToolTip="Удалить выбранный шаг из последовательности." Margin="2" Click="DeleteStepButton_Click" />
+                        <Button Width="190" Height="36" Padding="4,0" x:Name="DeleteStepButton" Content="Убрать шаг" ToolTip="Удалить выбранный шаг из последовательности." Margin="2" Click="DeleteStepButton_Click" />
                     </WrapPanel>
                     <TreeView x:Name="ProgramTreeView" AutomationProperties.Name="Структура программы" SelectedItemChanged="ProgramTreeView_SelectedItemChanged"
                               ScrollViewer.HorizontalScrollBarVisibility="Auto"
@@ -57,7 +57,12 @@
             <TabControl x:Name="DetailsTabs" Grid.Column="2" Padding="2">
 
 <TabItem x:Name="ProgramDetailsTab" Header="Program">
-<Grid SizeChanged="ProgramLayout_SizeChanged"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                    <Grid SizeChanged="ProgramLayout_SizeChanged">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
                         <GroupBox x:Name="ProgramFieldsGroup" Grid.Row="0" Header="Поля программы" Margin="0,0,0,5">
                             <DockPanel>
                                 <WrapPanel DockPanel.Dock="Bottom" HorizontalAlignment="Right">
@@ -71,7 +76,16 @@
                                           RowEditEnding="EntityGrid_RowEditEnding" AutoGeneratingColumn="EntityGrid_AutoGeneratingColumn" />
                             <ScrollViewer x:Name="ProgramFieldsScroll" Margin="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" SizeChanged="ProgramFieldsScroll_SizeChanged"><UniformGrid x:Name="ProgramFields" Columns="3" VerticalAlignment="Top"/></ScrollViewer></DockPanel>
                         </GroupBox>
-                        <GroupBox Grid.Row="1" Header="Поля последовательности" Margin="0,0,0,5">
+                        <GroupBox Grid.Row="1" Header="Адресные пространства программы" Margin="0,0,0,5">
+                            <ScrollViewer MaxHeight="128" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <StackPanel Margin="6,4">
+                                    <TextBlock x:Name="ProgramLayoutStatus" Foreground="{DynamicResource BrushTextSecondary}"
+                                               TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                                    <WrapPanel x:Name="ProgramLayoutLimits"/>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </GroupBox>
+                        <GroupBox Grid.Row="2" Header="Поля последовательности" Margin="0,0,0,5">
                             <DockPanel>
 <WrapPanel DockPanel.Dock="Bottom"><Button Width="190" Height="36" Padding="4,0" Style="{StaticResource BtnPrimary}" Content="＋ Последовательность" Margin="4" Click="AddSequenceButton_Click" IsEnabled="{Binding IsEnabled, ElementName=AddSequenceButton}"/><Button Width="190" Height="36" Padding="4,0" Content="Удалить" Margin="4" Click="DeleteSequenceButton_Click" IsEnabled="{Binding IsEnabled, ElementName=DeleteSequenceButton}"/></WrapPanel>
                                 <Button Width="190" Height="36" Padding="4,0" x:Name="SaveSequencesButton" Visibility="Collapsed" Style="{StaticResource BtnSaveObject}" DockPanel.Dock="Bottom" Content="Сохранить последовательность"
@@ -90,10 +104,10 @@
 <TabItem x:Name="ProgramParamsTab" Header="Параметры программы">
                             <DockPanel>
 
-                                <WrapPanel DockPanel.Dock="Bottom"><Button Width="190" Height="36" Padding="4,0" Style="{StaticResource BtnPrimary}" Content="＋ Параметр" Tag="programParams" Margin="4" Click="AddParameter_Click"/><Button Width="190" Height="36" Padding="4,0" x:Name="DeleteProgramParameterButton" Content="Удалить параметр" Tag="programParams" Margin="4" Click="DeleteParameter_Click"/></WrapPanel>
+                                <WrapPanel DockPanel.Dock="Bottom"><Button Width="190" Height="36" Padding="4,0" Style="{StaticResource BtnPrimary}" Content="＋ Параметр" Tag="programParams" Margin="4" Click="AddParameter_Click"/><Button Width="190" Height="36" Padding="4,0" x:Name="DeleteProgramParameterButton" Content="Удалить параметр" Tag="programParams" Margin="4" Click="DeleteParameter_Click"/><Button x:Name="ResetProgramParameterView" Tag="programParams" Height="36" Margin="4" Content="Сбросить фильтры и сортировку" Visibility="Collapsed" Click="ResetParameterView_Click"/></WrapPanel>
 <Button Width="190" Height="36" Padding="4,0" x:Name="SaveProgramParamsButton" Visibility="Collapsed" Style="{StaticResource BtnSaveObject}" DockPanel.Dock="Bottom" Content="Сохранить параметр"
                                         Tag="programParams" HorizontalAlignment="Right" Margin="4" Click="SaveEntityButton_Click" />
-                                <DataGrid x:Name="ProgramParamsGrid" Tag="programParams" AutoGenerateColumns="True"
+                                <DataGrid x:Name="ProgramParamsGrid" CanUserSortColumns="False" Tag="programParams" AutoGenerateColumns="True"
                                           CanUserAddRows="False" CanUserDeleteRows="False" SelectionMode="Single"
                                           SelectionUnit="FullRow" IsReadOnly="True" MouseDoubleClick="EditEntityRow_DoubleClick" SelectionChanged="DetailGrid_SelectionChanged"
                                           RowEditEnding="EntityGrid_RowEditEnding" AutoGeneratingColumn="EntityGrid_AutoGeneratingColumn" />
@@ -102,10 +116,10 @@
 <TabItem x:Name="StepDetailsTab" Header="Параметры шага">
                             <DockPanel>
 
-                                <WrapPanel DockPanel.Dock="Bottom"><Button Width="190" Height="36" Padding="4,0" Style="{StaticResource BtnPrimary}" Content="＋ Параметр" Tag="stepParams" Margin="4" Click="AddParameter_Click"/><Button Width="190" Height="36" Padding="4,0" x:Name="DeleteStepParameterButton" Content="Удалить параметр" Tag="stepParams" Margin="4" Click="DeleteParameter_Click"/></WrapPanel>
+                                <WrapPanel DockPanel.Dock="Bottom"><Button Width="190" Height="36" Padding="4,0" Style="{StaticResource BtnPrimary}" Content="＋ Параметр" Tag="stepParams" Margin="4" Click="AddParameter_Click"/><Button Width="190" Height="36" Padding="4,0" x:Name="DeleteStepParameterButton" Content="Удалить параметр" Tag="stepParams" Margin="4" Click="DeleteParameter_Click"/><Button x:Name="ResetStepParameterView" Tag="stepParams" Height="36" Margin="4" Content="Сбросить фильтры и сортировку" Visibility="Collapsed" Click="ResetParameterView_Click"/></WrapPanel>
 <Button Width="190" Height="36" Padding="4,0" x:Name="SaveStepParamsButton" Visibility="Collapsed" Style="{StaticResource BtnSaveObject}" DockPanel.Dock="Bottom" Content="Сохранить параметр"
                                         Tag="stepParams" HorizontalAlignment="Right" Margin="4" Click="SaveEntityButton_Click" />
-                                <DataGrid x:Name="StepParamsGrid" Tag="stepParams" AutoGenerateColumns="True"
+                                <DataGrid x:Name="StepParamsGrid" CanUserSortColumns="False" Tag="stepParams" AutoGenerateColumns="True"
                                           CanUserAddRows="False" CanUserDeleteRows="False" SelectionMode="Single"
                                           SelectionUnit="FullRow" IsReadOnly="True" MouseDoubleClick="EditEntityRow_DoubleClick" SelectionChanged="DetailGrid_SelectionChanged"
                                           RowEditEnding="EntityGrid_RowEditEnding" AutoGeneratingColumn="EntityGrid_AutoGeneratingColumn" />
@@ -113,25 +127,34 @@
                 </TabItem>
 
                 <TabItem x:Name="SequenceDetailsTab" Header="Шаги и переходы"><Grid>
-<Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="*" MaxHeight="300"/></Grid.RowDefinitions>                        <GroupBox Grid.Row="0" Margin="0,5,0,0" Header="Вхождения шагов и переходы">
+<Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="*" MaxHeight="300"/></Grid.RowDefinitions>                        <GroupBox Grid.Row="0" Margin="0,5,0,0" Header="Шаги последовательности">
                                 <DockPanel>
 
-                                    <WrapPanel DockPanel.Dock="Bottom"><Button MinWidth="82" Height="32" Padding="12,0" Style="{StaticResource BtnPrimary}" Content="＋ Шаг" Margin="2" Click="AddStepButton_Click" IsEnabled="{Binding IsEnabled, ElementName=AddStepButton}"/><Button MinWidth="82" Height="32" Padding="12,0" Content="Удалить вхождение" Margin="2" Click="DeleteStepButton_Click" IsEnabled="{Binding IsEnabled, ElementName=DeleteStepButton}"/>
-                                        <Button MinWidth="82" Height="32" Padding="12,0" x:Name="MoveStepUpButton" Content="Вверх" Margin="2"
-                                                ToolTip="Обменять привязку и тексты с соседней позицией" Tag="-1" Click="MoveStep_Click" />
-                                        <Button MinWidth="82" Height="32" Padding="12,0" x:Name="MoveStepDownButton" Content="Вниз" Margin="2"
-                                                ToolTip="Обменять привязку и тексты с соседней позицией" Tag="1" Click="MoveStep_Click" />
+                                    <WrapPanel DockPanel.Dock="Bottom"><Button MinWidth="82" Height="32" Padding="12,0" Style="{StaticResource BtnPrimary}" Content="＋ Шаг" Margin="2" Click="AddStepButton_Click" IsEnabled="{Binding IsEnabled, ElementName=AddStepButton}"/><Button MinWidth="82" Height="32" Padding="12,0" Content="Убрать шаг" Margin="2" Click="DeleteStepButton_Click" IsEnabled="{Binding IsEnabled, ElementName=DeleteStepButton}"/>
                                         <Button MinWidth="82" Height="32" Padding="12,0" x:Name="SaveTransitionsButton" Style="{StaticResource BtnSaveObject}" Content="Сохранить переход"
                                                 Tag="transitions" Margin="2" Click="SaveEntityButton_Click" />
                                     </WrapPanel>
                                     <DataGrid x:Name="TransitionsGrid" Tag="transitions" AutoGenerateColumns="True"
                                               CanUserAddRows="False" CanUserDeleteRows="False" SelectionMode="Single"
                                               SelectionUnit="FullRow" IsReadOnly="False" SelectionChanged="TransitionsGrid_SelectionChanged"
-                                              RowEditEnding="EntityGrid_RowEditEnding" AutoGeneratingColumn="EntityGrid_AutoGeneratingColumn" />
+                                              CanUserSortColumns="False" HeadersVisibility="All" RowHeaderWidth="26" AllowDrop="True"
+                                              PreviewMouseLeftButtonDown="TransitionsGrid_PreviewMouseLeftButtonDown"
+                                              PreviewMouseMove="TransitionsGrid_PreviewMouseMove"
+                                              PreviewDragOver="TransitionsGrid_PreviewDragOver" PreviewDrop="TransitionsGrid_PreviewDrop"
+                                              RowEditEnding="EntityGrid_RowEditEnding" AutoGeneratingColumn="EntityGrid_AutoGeneratingColumn">
+                                        <DataGrid.RowHeaderTemplate>
+                                            <DataTemplate>
+                                                <Path Data="M 0,0 H 10 M 0,4 H 10 M 0,8 H 10" Stroke="{DynamicResource BrushTextSecondary}"
+                                                      StrokeThickness="1" Margin="4" Cursor="SizeNS"
+                                                      AutomationProperties.Name="Перетащить шаг"
+                                                      ToolTip="Перетащите заголовок строки на новую позицию. Цели Next должны сохраниться." />
+                                            </DataTemplate>
+                                        </DataGrid.RowHeaderTemplate>
+                                    </DataGrid>
                                 </DockPanel>
                             </GroupBox>
 
-                        <GroupBox Grid.Row="1" Header="Условия переходов выбранного вхождения" Margin="0,5,0,0">
+                        <GroupBox Grid.Row="1" x:Name="StepTransitionsGroup" Header="Переходы и условия" Margin="0,5,0,0">
                             <DockPanel>
                                 <DataGrid x:Name="ConditionsGrid" AutoGenerateColumns="True" CanUserReorderColumns="False" CanUserAddRows="False"
                                           CanUserDeleteRows="False" BeginningEdit="ConditionsGrid_BeginningEdit"

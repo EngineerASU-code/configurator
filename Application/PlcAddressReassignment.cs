@@ -297,7 +297,7 @@ internal static class PlcAddressReassignment
              table.Columns.Any(c => PlcAddressCatalog.IsAddressField(c.Name)));
     }
 
-    private static void ValidateMove(PlcAddressMap map, AddressOwner expected, string address)
+    internal static void ValidateMove(PlcAddressMap map, AddressOwner expected, string address)
     {
         string source = expected.Display + " · " + expected.Raw;
         var actual = map.FindOwner(source);

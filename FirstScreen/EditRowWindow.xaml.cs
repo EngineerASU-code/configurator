@@ -60,16 +60,23 @@ namespace Configurator
             var screen = SystemParameters.WorkArea;
             MaxHeight = screen.Height;
             Width = Math.Min(screen.Width, columns.Count(c => !c.IsReadOnly) > 12 ? 1080 : 700);
-            FieldsPanel.Columns = Width >= 900 ? 4 : 3;
-            SizeChanged += (_, e) => FieldsPanel.Columns = e.NewSize.Width >= 900 ? 4 : 3;
-            GenerateFields(addresses);
+            SetFieldColumns(Width);
+            SizeChanged += (_, e) => SetFieldColumns(e.NewSize.Width);
+            GenerateFields(addresses, StepConditionLayout.GetEditorSlots(tableName, _columns));
             ValidateFields();
             Closing += (_, e) => e.Cancel = _saving;
             Closed += (_, _) => _recordSuggestion?.Cancel();
         }
 
-        private void GenerateFields(Func<string, Task<Dictionary<string, List<LookupOption>>>> addresses)
+        private void SetFieldColumns(double width)
         {
+            FieldsPanel.Columns = width >= 900 ? 4 : 3;
+            ConditionFieldsPanel.Columns = FieldsPanel.Columns / 2;
+        }
+
+        private void GenerateFields(Func<string, Task<Dictionary<string, List<LookupOption>>>> addresses, Dictionary<string, int> conditionSlots)
+        {
+            var conditionEditors = new Dictionary<int, FrameworkElement>();
             foreach (var col in _columns.OrderBy(c => InputPlaceholder.FieldOrder(c.Name)))
             {
                 if (col.IsReadOnly)
@@ -86,12 +93,16 @@ namespace Configurator
                     !string.IsNullOrWhiteSpace(_classNumberColumn) &&
                     col.Name.Equals(_classNumberColumn, StringComparison.OrdinalIgnoreCase)) ||
                     normalizedColumnName is "plcclassnumber" or "plcclasssnumber" or "classnumber" or "plcclassno";
+                bool isCondition = conditionSlots.TryGetValue(col.Name, out int slot);
+                string title = $"{col.Name} ({col.DataType})";
                 var label = new TextBlock
                 {
-                    Text = $"{col.Name} ({col.DataType})",
+                    Text = title,
                     FontSize = 11,
                     FontWeight = FontWeights.SemiBold,
-                    TextWrapping = TextWrapping.Wrap,
+                    TextWrapping = isCondition ? TextWrapping.NoWrap : TextWrapping.Wrap,
+                    TextTrimming = isCondition ? TextTrimming.CharacterEllipsis : TextTrimming.None,
+                    ToolTip = isCondition ? title : null,
                     Margin = new Thickness(0, 0, 0, 3)
                 };
                 label.SetResourceReference(TextBlock.ForegroundProperty, "BrushText");
@@ -145,7 +156,8 @@ namespace Configurator
                     {
                         var scope = ProjectClassCatalog.FindClassColumn(_columns.Select(c => c.Name));
                         fieldPanel.Children.Add(InputPlaceholder.WithAddressList(editor, textBox, () =>
-                            _msTypes(_forcedClassNumber?.ToString() ?? (scope == null ? null : _lookupInputs.GetValueOrDefault(scope)?.SelectedValue?.ToString() ?? _fieldInputs.GetValueOrDefault(scope)?.Text ?? _currentValues?.GetValueOrDefault(scope))), true));
+                            _msTypes(_forcedClassNumber?.ToString() ?? (scope == null ? null : _lookupInputs.GetValueOrDefault(scope)?.SelectedValue?.ToString() ?? _fieldInputs.GetValueOrDefault(scope)?.Text ?? _currentValues?.GetValueOrDefault(scope))), true,
+                            initialMsTypeName: MsTypeCatalog.ReadName(column => _currentValues?.GetValueOrDefault(column))));
                     }
                     else if (addresses != null && PlcAddressCatalog.IsSuggestedField(col.Name))
                     fieldPanel.Children.Add(InputPlaceholder.WithAddressList(editor, textBox, async () =>
@@ -162,8 +174,10 @@ namespace Configurator
                 if (textBox != null) textBox.TextChanged += (s, e) => { textBox.ClearValue(Control.BackgroundProperty); ValidateFields(); };
                 if (input is ComboBox comboInput) comboInput.SelectionChanged += (s, e) => { comboInput.ClearValue(Control.BackgroundProperty); ValidateFields(); };
 
-                FieldsPanel.Children.Add(fieldPanel);
+                if (isCondition) conditionEditors.Add(slot, fieldPanel);
+                else FieldsPanel.Children.Add(fieldPanel);
             }
+            StepConditionLayout.AddEditorPairs(ConditionFieldsPanel, conditionEditors);
         }
 
         private static bool IsKnownLookupField(string name)
@@ -301,7 +315,7 @@ namespace Configurator
             using var request = new CancellationTokenSource();
             _recordSuggestion = request;
             BtnSave.IsEnabled = false;
-            FieldsPanel.IsEnabled = false;
+            FieldsHost.IsEnabled = false;
             try
             {
                 int suggestion = await _suggestScopedRecord(newPlc == DBNull.Value ? null : selectedPlc, request.Token);
@@ -327,7 +341,7 @@ namespace Configurator
                 _recordSuggestion = null;
                 if (!request.IsCancellationRequested)
                 {
-                    FieldsPanel.IsEnabled = true;
+                    FieldsHost.IsEnabled = true;
                     ValidateFields();
                 }
             }

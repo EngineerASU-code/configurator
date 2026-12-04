@@ -258,7 +258,14 @@ public sealed partial class ProgramSupportRepository
         var metadata = await GetMetadataAsync(connection, transaction, definition);
         bool logical = definition.Id == "messages" && !metadata.UniqueKeys.Any(k => SameColumns(k, definition.KeyColumns));
         if (!logical) EnsureWriteKey(definition, metadata.UniqueKeys);
-        else RequireMessageUpdates(tableData);
+        else
+        {
+            if (tableData.Rows.Rows.Cast<DataRow>().Any(row => row.RowState == DataRowState.Deleted))
+                throw new InvalidOperationException("Удаление сообщения требует проверенного уникального ключа.");
+            if (!CanAllocateMessageRecord(metadata) &&
+                tableData.Rows.Rows.Cast<DataRow>().Any(row => row.RowState == DataRowState.Added))
+                throw new InvalidOperationException("Схема dbo.Prog_Msg не позволяет безопасно выделить номер сообщения.");
+        }
         ValidateScope(definition, scope, metadata.Columns);
 
         var pairs = new DatabaseService(_connectionString).UsesUnifiedLanguage
@@ -373,6 +380,9 @@ public sealed partial class ProgramSupportRepository
         });
     }
 
+    private const string MessageTextOnlyReason =
+        "Добавление и удаление сообщений отключены: ключ dbo.Prog_Msg не совпадает с ожидаемым. Доступно редактирование текста.";
+
     private async Task<ProgramSupportTableData> LoadAsync(ProgramSupportTableDefinition definition, IReadOnlyDictionary<string, object> scope, int? recipeRecord = null)
     {
         if (_offline != null) return LoadOffline(definition, scope, recipeRecord);
@@ -397,17 +407,20 @@ public sealed partial class ProgramSupportRepository
         }
 
         bool keyMatches = definition.KeyColumns.Count > 0 && metadata.UniqueKeys.Any(key => SameColumns(key, definition.KeyColumns));
-        bool messageTextOnly = !keyMatches && CanEditMessageTexts(definition, rows);
-        if (messageTextOnly)
-        {
-            definition = definition with { AllowInsert = false, AllowDelete = false };
-            keyMatches = true;
-        }
-        bool canWrite = !definition.ReadOnly && keyMatches;
+        bool hasLogicalMessageKey = !keyMatches && CanEditMessageTexts(definition, rows);
         string? blockReason = definition.ReadOnlyReason;
-        if (!definition.ReadOnly && !keyMatches)
+        if (hasLogicalMessageKey)
+        {
+            bool allowInsert = definition.AllowInsert && CanAllocateMessageRecord(metadata);
+            definition = definition with { AllowInsert = allowInsert, AllowDelete = false };
+            blockReason = allowInsert
+                ? "Удаление сообщений отключено: в dbo.Prog_Msg нет проверенного уникального ключа."
+                : MessageTextOnlyReason;
+        }
+        bool canWrite = !definition.ReadOnly && (keyMatches || hasLogicalMessageKey);
+        if (!canWrite && !definition.ReadOnly)
             blockReason = "Запись отключена: текущий уникальный ключ таблицы не совпадает с проверенной схемой.";
-        if (keyMatches && !messageTextOnly)
+        if (keyMatches)
             rows.PrimaryKey = definition.KeyColumns.Select(name => rows.Columns[name] ?? throw new InvalidOperationException($"В таблице отсутствует ключевое поле {name}." )).ToArray();
 
         return new ProgramSupportTableData
@@ -461,7 +474,8 @@ public sealed partial class ProgramSupportRepository
             ComputedColumns = schema.Columns.Where(column => column.IsComputed).Select(column => column.Name).ToHashSet(StringComparer.OrdinalIgnoreCase),
             DefaultColumns = schema.Columns.Where(column => column.HasDefault).Select(column => column.Name).ToHashSet(StringComparer.OrdinalIgnoreCase),
             CanWrite = !definition.ReadOnly && keyMatches,
-            WriteBlockReason = definition.ReadOnly ? definition.ReadOnlyReason : keyMatches ? null : "Запись отключена: стабильный ключ снимка не совпадает с проверенной схемой.",
+            WriteBlockReason = definition.ReadOnly ? definition.ReadOnlyReason : messageTextOnly ? MessageTextOnlyReason
+                : keyMatches ? null : "Запись отключена: стабильный ключ снимка не совпадает с проверенной схемой.",
             ProgMatrixRows = definition.Id == "program-matrix" ? rows.Rows.Cast<DataRow>().Select(ToProgMatrixRow).ToArray() : null,
             MatrixListRows = definition.Id == "matrix-list" ? rows.Rows.Cast<DataRow>().Select(ToMatrixListRow).ToArray() : null
         };
@@ -933,6 +947,11 @@ ORDER BY i.index_id, ic.key_ordinal;";
 
     private static InvalidOperationException DuplicateMessage(DataRow row) =>
         new($"В этой программе несколько сообщений с Record={row["Record"]} и Type={row["Type"]}. Невозможно определить, какую строку изменить.");
+
+    private static bool CanAllocateMessageRecord(TableMetadata metadata) =>
+        metadata.Columns.TryGetValue("Record", out var record) &&
+        record is { Identity: false, Computed: false, Nullable: false } &&
+        record.TypeName is "tinyint" or "smallint" or "int" or "bigint";
 
     private static bool CanEditMessageTexts(ProgramSupportTableDefinition definition, DataTable rows) =>
         definition.Id == "messages" && definition.KeyColumns.Concat(definition.EditableColumns).All(rows.Columns.Contains)

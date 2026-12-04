@@ -6,18 +6,22 @@ namespace Configurator;
 
 internal static class OfflineColumnView
 {
-    internal static DataView Create(DataTable table, IReadOnlyList<ColumnInfo> columns, TableColumnViewSettings settings)
+    internal static DataView Create(DataTable table, IReadOnlyList<ColumnInfo> columns, TableColumnViewSettings settings,
+        Func<DataRow, bool> scope = null, Func<DataRow, string, object> readValue = null)
     {
-        if (settings?.IsActive != true) return new DataView(table);
-        var filters = settings.Filters.Where(filter => table.Columns.Contains(filter.Column)).ToArray();
-        var query = table.AsEnumerable().Where(row => filters.All(filter =>
-            Matches(row[filter.Column], filter, columns.First(c => c.Name.Equals(filter.Column, StringComparison.OrdinalIgnoreCase)))));
+        if (settings?.IsActive != true && scope == null) return new DataView(table);
+        var metadata = columns.ToDictionary(column => column.Name, StringComparer.OrdinalIgnoreCase);
+        var filters = (settings?.Filters ?? Array.Empty<TableFilter>())
+            .Where(filter => table.Columns.Contains(filter.Column) && metadata.ContainsKey(filter.Column)).ToArray();
+        readValue ??= (row, column) => row[column];
+        var query = table.AsEnumerable().Where(row => (scope == null || scope(row)) && filters.All(filter =>
+            Matches(readValue(row, filter.Column), filter, metadata[filter.Column])));
         OrderedEnumerableRowCollection<DataRow> ordered = null;
         var comparer = Comparer<object>.Create(Compare);
-        foreach (var sort in settings.Sorts.Where(sort => table.Columns.Contains(sort.Column)))
+        foreach (var sort in (settings?.Sorts ?? Array.Empty<TableColumnSort>()).Where(sort => table.Columns.Contains(sort.Column) && metadata.ContainsKey(sort.Column)))
         {
-            var column = columns.First(c => c.Name.Equals(sort.Column, StringComparison.OrdinalIgnoreCase));
-            object Key(DataRow row) => ValueForComparison(row[column.Name], column);
+            var column = metadata[sort.Column];
+            object Key(DataRow row) => ValueForComparison(readValue(row, column.Name), column);
             bool descending = sort.Direction == ListSortDirection.Descending;
             ordered = ordered == null
                 ? (descending ? query.OrderByDescending(Key, comparer) : query.OrderBy(Key, comparer))
@@ -58,7 +62,7 @@ internal static class OfflineColumnView
     private static object ValueForComparison(object value, ColumnInfo column)
     {
         if (value == DBNull.Value) return null;
-        var text = Convert.ToString(value, CultureInfo.InvariantCulture);
+        var text = TableFilter.FormatInput(value);
         try { return EditRowWindow.ConvertValue(text, column); }
         catch (Exception ex) when (ex is FormatException or OverflowException) { return text; }
     }

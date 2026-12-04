@@ -84,6 +84,7 @@ namespace Configurator
             _projectEditor.ProjectSelectionRequested += ProjectSelectionRequested;
             _projectEditor.OfflineProjectChanged += (_, _) => { if (_isOfflineWorkspace) _offlineProjectDirty = true; };
             _projectEditor.ChangeJournalRequested += ProjectEditor_ChangeJournalRequested;
+            _projectEditor.ActionFeedback += ShowLastAction;
 
             ThemeManager.InitializeDefault();
             _fieldsBuilder = new DisplayFieldsBuilder(_rightPanel.FieldsContainer);
@@ -130,7 +131,7 @@ namespace Configurator
             if (MenuRestoreDatabase != null) MenuRestoreDatabase.IsEnabled = !_isOfflineWorkspace && _workspaceModeChosen;
             if (MenuSaveLocalCopy != null) MenuSaveLocalCopy.IsEnabled = !_isOfflineWorkspace;
             if (MenuCloseOfflineProject != null) MenuCloseOfflineProject.IsEnabled = _isOfflineWorkspace && _openedLocalProject != null;
-            if (MenuDatabaseExcel != null) MenuDatabaseExcel.IsEnabled = !_isOfflineWorkspace && !_offlineSelectionRequired && _currentMode == 1;
+            UpdateDatabaseExportAvailability();
             if (_leftPanel != null)
                 _leftPanel.SetAddDbButtonText(_isOfflineWorkspace ? "＋  Добавить проект" : "＋  Добавить базу");
             if (OnlineModeBadge != null) OnlineModeBadge.Visibility = Visibility.Collapsed;
@@ -143,7 +144,7 @@ namespace Configurator
                 Mode2View.Visibility = Visibility.Collapsed;
                 Mode3View.Visibility = Visibility.Collapsed;
                 NavDatabase.IsEnabled = NavTemplates.IsEnabled = NavProject.IsEnabled = NavFbEditor.IsEnabled = false;
-                MenuDatabaseExcel.IsEnabled = false;
+                MenuDatabaseExcel.IsEnabled = MenuDatabaseFreeSql.IsEnabled = false;
                 CurrentProjectText.IsEnabled = false;
             }
         }
@@ -186,8 +187,11 @@ namespace Configurator
             ? _openedLocalProject?.Settings.UnifiedLanguage == true
             : !string.IsNullOrEmpty(LanguageDatabase) && new DatabaseService(_connection.ToConnectionString(LanguageDatabase)).UsesUnifiedLanguage;
 
-        internal static bool HideLanguageField(string name) => name?.EndsWith("L2", StringComparison.OrdinalIgnoreCase) == true
-            && System.Windows.Application.Current?.MainWindow is MainWindow window && window.UnifiedLanguageEnabled;
+        internal static bool IsUnifiedLanguageEnabled =>
+            System.Windows.Application.Current?.MainWindow is MainWindow window && window.UnifiedLanguageEnabled;
+
+        internal static bool HideLanguageField(string name) =>
+            name?.EndsWith("L2", StringComparison.OrdinalIgnoreCase) == true && IsUnifiedLanguageEnabled;
 
         private void DatabaseMenu_Opened(object sender, RoutedEventArgs e)
         {
@@ -231,6 +235,8 @@ namespace Configurator
         private void DataTableGrid_AutoGeneratingColumn(object sender, DataGridAutoGeneratingColumnEventArgs e)
         {
             if (Configurator.MainWindow.HideLanguageField(e.PropertyName)) { e.Cancel = true; return; }
+            if (MsTypeCatalog.IsField(e.PropertyName) && e.Column is DataGridTextColumn msTypeColumn)
+                e.Column = new MsTypeDisplayColumn { Header = msTypeColumn.Header, Binding = msTypeColumn.Binding };
             e.Column.SortMemberPath = e.PropertyName;
             ConfigureColumnHeader(e.Column, e.PropertyName);
 
@@ -297,7 +303,7 @@ namespace Configurator
             Mode3View.Visibility = Visibility.Collapsed;
             Mode4View.Visibility = Visibility.Collapsed;
             WorkspaceSelectionOverlay.Visibility = Visibility.Collapsed;
-            MenuDatabaseExcel.IsEnabled = false;
+            MenuDatabaseExcel.IsEnabled = MenuDatabaseFreeSql.IsEnabled = false;
             MenuRestoreDatabase.IsEnabled = false;
             MenuExportProject.IsEnabled = false;
             MenuSaveLocalCopy.IsEnabled = false;
@@ -423,7 +429,7 @@ namespace Configurator
             _rightPanel.DataTableGrid.SelectionChanged += DataTableGrid_SelectionChanged;
             PreviewKeyDown += (_, e) =>
             {
-                if (_currentMode != 1 || Keyboard.Modifiers != ModifierKeys.Control || e.Key != Key.N) return;
+                if (_currentMode != 1 || !HotkeySettings.Current.Matches(HotkeyAction.TableAdd, e)) return;
                 e.Handled = true;
                 if (!e.IsRepeat && _rightPanel.BtnAdd.IsEnabled && !_tablePasteInProgress && !_tableDeleteInProgress)
                     BtnAdd_Click(this, e);
@@ -477,7 +483,7 @@ namespace Configurator
                     : $"{user.DisplayName} · {user.RoleName}";
                 CurrentUserText.ToolTip = user == null ? null : $"Логин: {user.UserName} · Роль: {user.RoleName}";
             }
-            if (MenuDatabaseExcel != null) MenuDatabaseExcel.IsEnabled = !_isOfflineWorkspace && !_offlineSelectionRequired && _currentMode == 1;
+            UpdateDatabaseExportAvailability();
             // Visibility permissions are independent of viewing/editing permissions.
             if (NavDatabase != null) NavDatabase.Visibility = PermissionPolicy.CanShowMode(UserAuthorizationService.CurrentUser, UserAuthorizationService.CurrentRole, 1) ? Visibility.Visible : Visibility.Collapsed;
             if (NavTemplates != null) NavTemplates.Visibility = PermissionPolicy.CanShowMode(UserAuthorizationService.CurrentUser, UserAuthorizationService.CurrentRole, 2) ? Visibility.Visible : Visibility.Collapsed;
@@ -793,7 +799,7 @@ namespace Configurator
             Mode4View.Visibility = mode == 4 ? Visibility.Visible : Visibility.Collapsed;
             StatusText.Text = mode switch { 1 => "БД проекта", 2 => "Шаблоны проекта", 3 => "Объекты проекта", 4 => "Редактор FB-блоков", _ => "БД проекта" };
             UpdateModeNavigation(mode);
-            if (FindName("MenuDatabaseExcel") is MenuItem databaseMenu) databaseMenu.IsEnabled = mode == 1 && !_isOfflineWorkspace && !_offlineSelectionRequired;
+            UpdateDatabaseExportAvailability();
             string availableProject = string.IsNullOrWhiteSpace(_selectedDbName) || _failedDatabases.Contains(_selectedDbName)
                 ? string.Empty : _selectedDbName;
             ConfigureActiveProjectEditor(mode, availableProject);
@@ -1026,7 +1032,7 @@ namespace Configurator
             if (_isOfflineWorkspace || activeDatabases.Count == 0)
             {
                 Configurator.Infrastructure.ModernDialog.Show(this, "Подключите базу проекта в режиме Online.",
-                    "Свободный ввод SQL", MessageBoxButton.OK, MessageBoxImage.Information);
+                    "Процедуры и функции", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
             if (_freeSqlWindow is { } existing)
@@ -1038,9 +1044,6 @@ namespace Configurator
             var window = new FreeSqlWindow(_connection.ToConnectionString, activeDatabases, _selectedDbName);
             _freeSqlWindow = window;
             window.Closed += (_, _) => _freeSqlWindow = null;
-            window.ChangesCommitted += (database, changes) => LogAction(
-                $"Свободный SQL · {changes[0].KindDisplay} · {changes[0].TableName} · строк: {changes.Count}",
-                category: "Свободный SQL", source: changes[0].TableName, journalChanges: changes, databaseName: database);
             window.Show();
         }
 

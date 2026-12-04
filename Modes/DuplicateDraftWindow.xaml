@@ -60,16 +60,21 @@
              Background="{DynamicResource BrushBase}" BorderBrush="{DynamicResource BrushBorder}">
       <WrapPanel>
        <StackPanel Margin="0,0,8,0">
+        <Label Target="{Binding ElementName=ReplaceField}" Content="Поле" Padding="0,0,0,2" FontSize="12"/>
+        <ComboBox x:Name="ReplaceField" Width="160" MinHeight="28"
+                  SelectionChanged="UpdateCount"/>
+       </StackPanel>
+       <StackPanel Margin="0,0,8,0">
         <Label Target="{Binding ElementName=FindText}" Content="Найти" Padding="0,0,0,2" FontSize="12"/>
-        <TextBox x:Name="FindText" Width="138" Height="28" Padding="6,2" TextChanged="UpdateCount"/>
+        <TextBox x:Name="FindText" MaxLength="128" ToolTip="Маска на всё значение: * — любое число символов, ? — один символ. ~* и ~? ищут сами знаки." Width="138" Height="28" Padding="6,2" TextChanged="UpdateCount"/>
        </StackPanel>
        <StackPanel Margin="0,0,8,0">
         <Label Target="{Binding ElementName=NewText}" Content="Заменить на" Padding="0,0,0,2" FontSize="12"/>
-        <TextBox x:Name="NewText" Width="138" Height="28" Padding="6,2"/>
+        <TextBox x:Name="NewText" ToolTip="При поиске по маске $1, $2 и далее подставляют фрагменты, найденные по * и ?. $$ вставляет знак $." Width="138" Height="28" Padding="6,2"/>
        </StackPanel>
-       <Button x:Name="Apply" Content="Заменить в группе" VerticalAlignment="Bottom"
+       <Button x:Name="Apply" Content="Заменить" VerticalAlignment="Bottom"
                MinHeight="28" Padding="10,3" Click="Replace"
-               ToolTip="Применить ко всем копиям в выбранной группе"/>
+               ToolTip="Заменить текст в выбранном поле всех копий"/>
       </WrapPanel>
      </Border>
      <ScrollViewer x:Name="FieldScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">

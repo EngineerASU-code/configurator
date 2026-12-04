@@ -128,7 +128,7 @@ public partial class FunctionalBlockEditorControl : UserControl
 
     private void BlocksList_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key != Key.Delete || Keyboard.Modifiers != ModifierKeys.None ||
+        if (!HotkeySettings.Current.Matches(HotkeyAction.BlockDelete, e) ||
             !DeleteButton.IsEnabled || !ReferenceEquals(BlocksList.SelectedItem, _selected)) return;
 
         e.Handled = true;

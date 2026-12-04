@@ -161,7 +161,7 @@ public partial class ProjectModeView
             relatedChanges: relatedChanges,
             journalOperationKind: dependencies.Count > 0 ? ChangeJournalOperationKind.Composite : ChangeJournalOperationKind.Delete);
         await RefreshConfigurationLookupsAsync();
-        TxtStatus.Text = description;
+        _status = description;
         ShowActionFeedback(description);
         return true;
     }

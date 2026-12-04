@@ -1,0 +1,45 @@
+<Window x:Class="Configurator.ExcelTableSelectionWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Таблицы для экспорта в Excel" Width="560" Height="460" MinWidth="420" MinHeight="320"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Background="{DynamicResource BrushBase}">
+    <Grid Margin="24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <TextBlock x:Name="ProjectName" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                   Foreground="{DynamicResource BrushText}" Margin="0,0,0,12"/>
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,10">
+            <Button Content="Выбрать все" Style="{StaticResource BtnSecondary}" Click="SelectAll_Click" Margin="0,0,8,0"/>
+            <Button Content="Снять выбор" Style="{StaticResource BtnSecondary}" Click="ClearSelection_Click"/>
+        </StackPanel>
+        <ListBox x:Name="Tables" Grid.Row="2" SelectionMode="Multiple"
+                 AutomationProperties.Name="Таблицы для экспорта"
+                 SelectionChanged="Tables_SelectionChanged" ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                 Background="{DynamicResource BrushPanel}" Foreground="{DynamicResource BrushText}"
+                 BorderBrush="{DynamicResource BrushBorder}">
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <CheckBox Content="{Binding FullName}" Focusable="False"
+                              IsChecked="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}, Mode=TwoWay}"/>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+            <ListBox.ItemContainerStyle>
+                <Style TargetType="ListBoxItem">
+                    <Setter Property="Padding" Value="8,4"/>
+                </Style>
+            </ListBox.ItemContainerStyle>
+        </ListBox>
+        <DockPanel Grid.Row="3" Margin="0,16,0,0">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button Content="Отмена" Style="{StaticResource BtnSecondary}" IsCancel="True" MinWidth="90" Margin="0,0,8,0"/>
+                <Button x:Name="ExportButton" Content="Экспортировать" Style="{StaticResource BtnPrimary}" IsDefault="True"
+                        IsEnabled="False" MinWidth="126" Click="Export_Click"/>
+            </StackPanel>
+            <TextBlock x:Name="SelectionCount" VerticalAlignment="Center" Foreground="{DynamicResource BrushTextSecondary}"/>
+        </DockPanel>
+    </Grid>
+</Window>

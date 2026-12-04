@@ -246,7 +246,7 @@ namespace Configurator
 
         private void ServerTree_DeleteKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
         {
-            if (e.Key != System.Windows.Input.Key.Delete || System.Windows.Input.Keyboard.Modifiers != System.Windows.Input.ModifierKeys.None ||
+            if (!HotkeySettings.Current.Matches(HotkeyAction.DisconnectDatabase, e) ||
                 _isOfflineWorkspace || _leftPanel.ServerTree.SelectedItem is not TreeViewItem selected ||
                 selected.Parent != _leftPanel.ServerTree || selected.Tag is not string dbNameToRemove) return;
 

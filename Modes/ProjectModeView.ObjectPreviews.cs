@@ -12,9 +12,131 @@ public partial class ProjectModeView
 {
     private static readonly Dictionary<string, BitmapImage> ObjectPreviewImages = new(StringComparer.OrdinalIgnoreCase);
 
+    private static string GetMsTypePreviewImage(string tableName, string msType, string msNo, string description = null,
+        bool allowGenericValve = true)
+    {
+        var type = msType?.Trim().ToUpperInvariant();
+        if (string.IsNullOrEmpty(type) || type == "0") return null;
+
+        var table = tableName?.ToUpperInvariant();
+        var position = ValveNormalPosition(msNo).ToLowerInvariant();
+        var name = (description ?? "").Replace('_', ' ').ToLowerInvariant();
+        switch (table)
+        {
+            case "DBO.VALVE":
+            case "DBO.VALVES":
+                if (name.Contains("бабочка"))
+                {
+                    if (name.Contains("межфланцев")) return "butterfly-wafer.jpg";
+                    if (name.Contains("резьба сварка")) return "butterfly-thread-weld.jpg";
+                    if (name.Contains("резьба резьба")) return "butterfly-thread.jpg";
+                    if (name.Contains("сварка сварка")) return "butterfly-weld.jpg";
+                    return allowGenericValve ? "Valves.jpg" : null;
+                }
+
+                if (name.Contains("шаровый")) return "schematic-ball-valve.png";
+                if (name.Contains("постоянного давления")) return "schematic-pressure-valve.png";
+                if (name.Contains("регулирующ")) return "schematic-control-valve.png";
+                if (name.Contains("односедельный") && !name.Contains("протеч"))
+                {
+                    if (name.Contains("корпус k") && position.Length > 0) return $"seat-k-{position}.jpg";
+                    if (name.Contains("корпус p") && position.Length > 0) return $"seat-p-{position}.jpg";
+                    if (name.Contains("корпус l")) return position == "nc" ? "seat-l-nc.jpg" : "schematic-seat-l.png";
+                    if (name.Contains("корпус t")) return "schematic-seat-t.png";
+                }
+
+                return type switch
+                {
+                    "CP" => "schematic-pressure-valve.png",
+                    "SK" when position.Length > 0 => $"seat-k-{position}.jpg",
+                    "ST" => "schematic-seat-t.png",
+                    _ => allowGenericValve ? "Valves.jpg" : null
+                };
+
+            case "DBO.VALVE2S":
+            case "DBO.VALVES2S":
+                if (type == "DEC" && position == "nc" && name.Contains("корпус e"))
+                    return name.Contains("протеч") ? "mixproof-e-leak.jpg" : "mixproof-e.jpg";
+                return allowGenericValve ? "Valves2S.jpg" : null;
+
+            case "DBO.MOTORS":
+                return type switch
+                {
+                    "BAC" => "schematic-screw-pump.png",
+                    "M" => "schematic-crusher.png",
+                    "MIX" => "schematic-mixer.png",
+                    _ => "schematic-motor.png"
+                };
+
+            case "DBO.ANAOUT":
+                return type switch
+                {
+                    "RV" => "schematic-control-valve.png",
+                    "SC" => "schematic-vfd.png",
+                    _ => "schematic-instrument.png"
+                };
+
+            case "DBO.ANAIN":
+            case "DBO.DISCRETIN":
+                return "schematic-instrument.png";
+
+            default:
+                return null;
+        }
+    }
+
+    private string GetMsTypeDescription() => GetPreviewField("DescriptionL1") + " " + GetPreviewField("DescriptionL2");
+
+    private static string ValveNormalPosition(string msNo) => msNo?.Trim().ToUpperInvariant() switch
+    {
+        "1" or "TRUE" or "NO" => "NO",
+        "0" or "FALSE" or "NC" => "NC",
+        _ => ""
+    };
+
+    private string GetPreviewField(string fieldName)
+    {
+        var editor = FindEditorControls(ObjectEditor).FirstOrDefault(control =>
+            string.Equals(control.Tag as string, fieldName, StringComparison.OrdinalIgnoreCase));
+        return editor switch
+        {
+            TextBox text => text.Text,
+            ComboBox combo => Convert.ToString(combo.SelectedValue),
+            _ => GetText(fieldName)
+        };
+    }
+
+    private FrameworkElement CreateMsTypeMenuHeader(string tableName, LookupOption option, string recordedImage)
+    {
+        string msType = option.Key;
+        bool isCurrent = string.Equals(msType.Trim(), GetPreviewField("MS_Type")?.Trim(), StringComparison.OrdinalIgnoreCase);
+        var msNo = isCurrent ? GetPreviewField("MS_NO") : null;
+        var imageName = isCurrent
+            ? GetMsTypePreviewImage(tableName, msType, msNo, GetMsTypeDescription(), allowGenericValve: false)
+            : recordedImage;
+        if (imageName == null) return null;
+
+        var position = ValveNormalPosition(msNo);
+        var header = new StackPanel { Orientation = Orientation.Horizontal };
+        header.Children.Add(new Image
+        {
+            Source = LoadObjectPreviewImage(imageName),
+            Width = 24,
+            Height = 24,
+            Margin = new Thickness(0, 0, 8, 0)
+        });
+        header.Children.Add(new TextBlock
+        {
+            Text = position.Length == 0 ? option.Display : $"{option.Display} · {position}",
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        return header;
+    }
+
     private void UpdateObjectTypePreviewFromEditors()
     {
-        if (_selectedClass == null || _selectedRow == null) return;
+        var selectedClass = ObjectCardClass;
+        if (selectedClass == null || _selectedRow == null) return;
 
         var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (_selectedRow.Table.Columns.Contains("Type"))
@@ -23,7 +145,7 @@ public partial class ProjectModeView
         foreach (var control in FindEditorControls(ObjectEditor))
         {
             if (control.Tag is not string fieldName) continue;
-            var definition = _selectedClass.Fields.FirstOrDefault(field => field.Name.Equals(fieldName, StringComparison.OrdinalIgnoreCase));
+            var definition = selectedClass.Fields.FirstOrDefault(field => field.Name.Equals(fieldName, StringComparison.OrdinalIgnoreCase));
             bool isTypeOrLookupField = fieldName.Contains("Type", StringComparison.OrdinalIgnoreCase)
                 || !string.IsNullOrWhiteSpace(definition?.LookupTable)
                 || !string.IsNullOrWhiteSpace(definition?.LookupKeyField);
@@ -46,7 +168,8 @@ public partial class ProjectModeView
             }
         }
 
-        ApplyObjectTypePreview(_selectedClass.Name, values);
+        ApplyObjectTypePreview(selectedClass.Name, values, selectedClass.PrimaryStorage?.TableName,
+            GetPreviewField("MS_Type"), GetPreviewField("MS_NO"), GetMsTypeDescription());
     }
 
     private void UpdateConfigurationTypePreview(DataRow row)
@@ -82,9 +205,12 @@ public partial class ProjectModeView
         ApplyObjectTypePreview("PLC", values);
     }
 
-    private void ApplyObjectTypePreview(string className, IReadOnlyDictionary<string, string> values)
+    private void ApplyObjectTypePreview(string className, IReadOnlyDictionary<string, string> values,
+        string tableName = null, string msType = null, string msNo = null, string description = null)
     {
-        string imageName = ResolveObjectPreviewImage(className, values);
+        string typeImage = GetMsTypePreviewImage(tableName, msType, msNo, description);
+        string imageName = typeImage ?? ResolveObjectPreviewImage(className, values);
+        TxtValvePreviewType.Text = "";
         if (imageName != null)
         {
             try
@@ -92,6 +218,11 @@ public partial class ProjectModeView
                 ImgObjectTypePreview.Source = LoadObjectPreviewImage(imageName);
                 ImgObjectTypePreview.Visibility = Visibility.Visible;
                 TxtPreviewGlyph.Visibility = Visibility.Collapsed;
+                if (typeImage != null)
+                {
+                    var position = ValveNormalPosition(msNo);
+                    TxtValvePreviewType.Text = position.Length == 0 ? msType : $"{msType} · {position}";
+                }
                 return;
             }
             catch (Exception ex)

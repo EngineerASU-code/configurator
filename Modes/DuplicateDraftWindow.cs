@@ -60,19 +60,27 @@ internal partial class DuplicateDraftWindow : Window
     private void GroupChanged(object sender, SelectionChangedEventArgs e)
     {
         group = Groups.SelectedItem as IGrouping<string, DataColumn>;
+        var fields = ReplaceableFields.Select(column => column.ColumnName).ToArray();
+        ReplaceField.ItemsSource = fields;
+        int nameIndex = Array.FindIndex(fields, field => field.Equals("Name", StringComparison.OrdinalIgnoreCase));
+        ReplaceField.SelectedIndex = nameIndex >= 0 ? nameIndex : fields.Length == 1 ? 0 : -1;
+        ReplaceBar.Visibility = fields.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         Render();
         FieldScroll.ScrollToTop();
     }
 
-    private IEnumerable<DataColumn> ReplaceableFields => group?.Where(c =>
-        c.DataType == typeof(string) && !c.ReadOnly && !lookups.ContainsKey(c.ColumnName))
+    private IEnumerable<DataColumn> ReplaceableFields => group?.Where(column => !column.ReadOnly &&
+        (column.ColumnName.Equals("Record", StringComparison.OrdinalIgnoreCase) ||
+         column.ColumnName.Equals("PLC", StringComparison.OrdinalIgnoreCase) ||
+         column.DataType == typeof(string) && !lookups.ContainsKey(column.ColumnName)))
         ?? Enumerable.Empty<DataColumn>();
+
+    private DataColumn SelectedReplaceField => ReplaceField.SelectedItem is string name ? drafts.Columns[name] : null;
 
     private void Render()
     {
         Rows.Children.Clear();
         Heading.Text = group?.Key ?? "Нет полей для копирования";
-        ReplaceBar.Visibility = ReplaceableFields.Any() ? Visibility.Visible : Visibility.Collapsed;
         if (group != null)
             foreach (var field in group) RenderField(field);
         UpdateCount(null, null);
@@ -155,7 +163,9 @@ internal partial class DuplicateDraftWindow : Window
             bool msType = MsTypeCatalog.IsField(field.ColumnName);
             bool address = drafts.Columns.Contains("PLC") && PlcAddressCatalog.IsSuggestedField(field.ColumnName);
             var editor = !input.IsReadOnly && suggestOptions != null && (msType || address)
-                ? InputPlaceholder.WithAddressList(input, input, () => suggestOptions(row, field.ColumnName), msType)
+                ? InputPlaceholder.WithAddressList(input, input, () => suggestOptions(row, field.ColumnName), msType,
+                    initialMsTypeName: msType ? MsTypeCatalog.ReadName(column =>
+                        row.Table.Columns.Contains(column) ? Convert.ToString(row[column]) : null) : null)
                 : ProjectModeView.CreateCardFieldEditor(field, input);
             var outline = OutlineValue(editor, "BrushDuplicateCopy");
             if (field.ReadOnly)
@@ -181,24 +191,68 @@ internal partial class DuplicateDraftWindow : Window
         return outline;
     }
 
-    private void UpdateCount(object sender, TextChangedEventArgs e)
+    private void UpdateCount(object sender, RoutedEventArgs e)
     {
-        if (Apply == null || Status == null) return;
-        var fields = ReplaceableFields.ToArray();
-        int matches = FindText.Text.Length == 0 ? 0 : drafts.Rows.Cast<DataRow>().Sum(row =>
-            fields.Count(field => row[field] is string value && value.Contains(FindText.Text, StringComparison.Ordinal)));
+        if (Apply == null || Status == null || FindText == null) return;
+        var field = SelectedReplaceField;
+        var pattern = new ObjectTextPattern(FindText.Text);
+        int matches = field == null || FindText.Text.Length == 0 ? 0 : drafts.Rows.Cast<DataRow>().Count(row =>
+            !row.IsNull(field) && pattern.IsMatch(Convert.ToString(row[field], drafts.Locale)));
         Apply.IsEnabled = matches > 0 && errors == 0;
         Status.Text = errors != 0 ? "Исправьте недопустимые значения в группе." :
-            fields.Length > 0 && FindText.Text.Length > 0 ? $"Совпадений в полях группы: {matches}" : "";
+            field != null && FindText.Text.Length > 0 ? $"Копий с совпадением: {matches}" : "";
     }
 
     private void Replace(object sender, RoutedEventArgs e)
     {
-        if (!Apply.IsEnabled) return;
-        foreach (var field in ReplaceableFields)
-            foreach (DataRow row in drafts.Rows)
-                if (row[field] is string value)
-                    row[field] = value.Replace(FindText.Text, NewText.Text, StringComparison.Ordinal);
+        if (!Apply.IsEnabled || SelectedReplaceField is not DataColumn field) return;
+        var pattern = new ObjectTextPattern(FindText.Text);
+        var changes = new List<(DataRow Row, object Value)>();
+        foreach (DataRow row in drafts.Rows)
+        {
+            if (row.IsNull(field)) continue;
+            string current = Convert.ToString(row[field], drafts.Locale);
+            if (!pattern.IsMatch(current)) continue;
+            string replacement = pattern.Replace(current, NewText.Text);
+            if (string.Equals(current, replacement, StringComparison.Ordinal)) continue;
+
+            if (lookups.TryGetValue(field.ColumnName, out var choices))
+            {
+                var choice = choices.FirstOrDefault(option =>
+                    string.Equals(option.Key, replacement, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(option.Display, replacement, StringComparison.OrdinalIgnoreCase));
+                if (choice == null)
+                {
+                    Status.Text = $"Значение «{replacement}» отсутствует в справочнике {field.ColumnName}.";
+                    return;
+                }
+                replacement = choice.Key;
+            }
+
+            if (field.MaxLength >= 0 && replacement.Length > field.MaxLength)
+            {
+                Status.Text = $"Поле «{field.ColumnName}» допускает не более {field.MaxLength} символов.";
+                return;
+            }
+            if (field.ColumnName.Equals("Record", StringComparison.OrdinalIgnoreCase) &&
+                !int.TryParse(replacement, NumberStyles.None, CultureInfo.InvariantCulture, out _))
+            {
+                Status.Text = "Record должен быть целым неотрицательным числом.";
+                return;
+            }
+
+            try
+            {
+                changes.Add((row, Convert.ChangeType(replacement, field.DataType, drafts.Locale)));
+            }
+            catch (Exception ex) when (ex is FormatException or InvalidCastException or OverflowException)
+            {
+                Status.Text = $"Проверьте значение поля {field.ColumnName} ({field.DataType.Name}).";
+                return;
+            }
+        }
+        foreach (var change in changes)
+            change.Row[field] = change.Value;
         Render();
     }
 

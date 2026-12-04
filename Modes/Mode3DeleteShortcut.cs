@@ -16,8 +16,8 @@ internal static class Mode3DeleteShortcut
 
     internal static void Handle(KeyEventArgs e, bool enabled, System.Action execute, ModifierKeys? modifiers = null)
     {
-        if (e.Key != Key.Delete || (modifiers ?? Keyboard.Modifiers) != ModifierKeys.None ||
-            !enabled || IsEditing(e.OriginalSource as DependencyObject)) return;
+        if (!enabled || !HotkeySettings.Current.Matches(HotkeyAction.ProjectItemDelete, e, modifiers) ||
+            IsEditing(e.OriginalSource as DependencyObject)) return;
 
         e.Handled = true;
         if (!e.IsRepeat) execute();

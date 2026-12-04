@@ -106,7 +106,7 @@ public sealed class LookupOptionsService
                 var rowColumns = row.Table.Columns.Cast<DataColumn>().Select(column => column.ColumnName).ToArray();
                 string display = LookupOptionDisplayFormatter.Format(rowColumns,
                     column => row[column] == DBNull.Value ? string.Empty : Convert.ToString(row[column]),
-                    keyText, displayHint, combineAreaNames, useAreaNameLookup, fieldName.Equals("Type", StringComparison.OrdinalIgnoreCase));
+                    keyText, displayHint, combineAreaNames, useAreaNameLookup);
                 options.Add(new LookupOption { Key = keyText, Display = display });
             }
             if (data.Rows.Count < lookupPageSize || options.Count >= maxLookupOptions) break;
@@ -187,7 +187,9 @@ public static class AreaDisplayFormatter
     public static string ExtractName(string key, string display)
     {
         if (string.IsNullOrWhiteSpace(display)) return string.Empty;
-        string prefix = (key?.Trim() ?? string.Empty) + " - ";
+        string prefix = (key?.Trim() ?? string.Empty) + ". ";
+        if (display.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return display[prefix.Length..].Trim();
+        prefix = (key?.Trim() ?? string.Empty) + " - ";
         if (display.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return display[prefix.Length..].Trim();
         prefix = (key?.Trim() ?? string.Empty) + " + ";
         if (display.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return display[prefix.Length..].Trim();
@@ -203,6 +205,6 @@ public static class AreaDisplayFormatter
         key = key?.Trim() ?? string.Empty;
         name = name?.Trim() ?? string.Empty;
         if (key.Length == 0) return string.Empty;
-        return name.Length == 0 || name.Equals(key, StringComparison.OrdinalIgnoreCase) ? key : $"{key} + {name}";
+        return LookupOptionDisplayFormatter.FormatLabel(key, name);
     }
 }

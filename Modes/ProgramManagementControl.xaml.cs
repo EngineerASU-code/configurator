@@ -9,6 +9,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Media;
 
 namespace Configurator;
 
@@ -126,7 +127,7 @@ public partial class ProgramManagementControl : UserControl
                 {
                     LoadButton, DiscardChangesButton, AddProgramButton, DeleteProgramButton, SaveProgramsButton,
                     AddSequenceButton, DeleteSequenceButton, SaveSequencesButton, AddStepButton,
-                    ExportProgramAwlButton, DeleteStepButton, SaveTransitionsButton, SaveProgramParamsButton, SaveStepParamsButton, MoveStepUpButton, MoveStepDownButton
+                    ExportProgramAwlButton, DeleteStepButton, SaveTransitionsButton, SaveProgramParamsButton, SaveStepParamsButton
                 })
                 button.IsEnabled = false;
             return;
@@ -150,10 +151,6 @@ public partial class ProgramManagementControl : UserControl
         AddStepButton.IsEnabled = hasSequence && canAdd;
         DeleteStepButton.IsEnabled = hasSequence && TransitionsGrid.SelectedItem != null && canDelete;
         SaveTransitionsButton.IsEnabled = hasSequence && TransitionsGrid.SelectedItem != null && canEdit;
-        int? selectedStep = TryGetSequenceStepNumber(TransitionsGrid.SelectedItem as DataRowView);
-        var numbers = TransitionsGrid.Items.OfType<DataRowView>().Select(TryGetSequenceStepNumber);
-        MoveStepUpButton.IsEnabled = hasSequence && canEdit && selectedStep.HasValue && numbers.Any(number => number < selectedStep);
-        MoveStepDownButton.IsEnabled = hasSequence && canEdit && selectedStep.HasValue && numbers.Any(number => number > selectedStep);
         SaveProgramParamsButton.IsEnabled = hasProgram && ProgramParamsGrid.SelectedItem != null && canEdit;
         SaveStepParamsButton.IsEnabled = hasSequence && StepParamsGrid.SelectedItem != null && canEdit;
     }
@@ -187,6 +184,11 @@ public partial class ProgramManagementControl : UserControl
             SameValue(CurrentContext.ClassNumberValue, programClassValue) && SameValue(CurrentContext.RecordValue, record)) return true;
         if (_loading || _contextChangePending) return false;
         if (_repository != null && !await CanChangeContextAsync(allowDiscard: true)) return false;
+        if (!ReferenceEquals(_offlineSource, offline) || _connectionString != connectionString)
+        {
+            _programParameterView.Clear();
+            _stepParameterView.Clear();
+        }
         _connectionString = connectionString;
         _offlineSource = offline;
         _repository = offline == null ? new ProgramManagementRepository(connectionString) : new ProgramManagementRepository(offline);
@@ -326,7 +328,7 @@ public partial class ProgramManagementControl : UserControl
                 SequenceRow = row
             };
             child.Item = CreateTreeItem(child, FormatSequenceTreeLabel(row.Row));
-            SetTreePlaceholder(child, "Раскройте список вхождений шагов");
+            SetTreePlaceholder(child, "Раскройте список шагов");
             node.Item.Items.Add(child.Item);
         }
         if (node.Item.Items.Count == 0) AddEmptyTreeNode(node.Item, "Последовательностей нет");
@@ -645,7 +647,7 @@ public partial class ProgramManagementControl : UserControl
 
     private void ProgramLayout_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        ProgramFieldsGroup.MaxHeight = e.NewSize.Height * 0.65;
+        ProgramFieldsGroup.MaxHeight = e.NewSize.Height * 0.55;
     }
 
     private void ProgramFieldsScroll_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -654,8 +656,59 @@ public partial class ProgramManagementControl : UserControl
             ProgramFields.Columns = Math.Clamp((int)(e.NewSize.Width / 260), 1, 3);
     }
 
+    private int _programLayoutVersion;
+
+    private async Task RenderProgramLayoutAsync(DataRowView program)
+    {
+        int version = ++_programLayoutVersion;
+        ProgramLayoutLimits.Children.Clear();
+        var type = program == null ? null : GetValue(program.Row, "Type");
+        var repository = _repository;
+        if (type is null or DBNull || repository == null)
+        {
+            ProgramLayoutStatus.Text = program == null ? "Выберите программу." : "Тип программы не задан.";
+            return;
+        }
+
+        string caption = $"Type = {type} · dbo.Prog_Types";
+        ProgramLayoutStatus.Text = $"{caption} · загрузка…";
+        try
+        {
+            var layout = await repository.GetProgramTypeLayoutAsync(type);
+            if (version != _programLayoutVersion || !ReferenceEquals(repository, _repository)) return;
+            if (layout.Rows.Count != 1)
+            {
+                ProgramLayoutStatus.Text = layout.Rows.Count == 0
+                    ? $"{caption} · запись не найдена."
+                    : $"{caption} · найдено несколько записей.";
+                return;
+            }
+
+            foreach (DataColumn column in layout.Columns)
+            {
+                if (!column.ColumnName.EndsWith("_MaxCount", StringComparison.OrdinalIgnoreCase)) continue;
+                var value = layout.Rows[0][column];
+                ProgramLayoutLimits.Children.Add(new TextBlock
+                {
+                    Text = $"{column.ColumnName} = {(value == DBNull.Value ? "—" : Convert.ToString(value, CultureInfo.InvariantCulture))}",
+                    Margin = new Thickness(0, 3, 18, 3)
+                });
+            }
+            ProgramLayoutStatus.Text = ProgramLayoutLimits.Children.Count == 0
+                ? $"{caption} · поля *_MaxCount отсутствуют."
+                : caption;
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine(ex);
+            if (version == _programLayoutVersion && ReferenceEquals(repository, _repository))
+                ProgramLayoutStatus.Text = $"{caption} · не удалось загрузить лимиты.";
+        }
+    }
+
     private void RenderProgramFields(DataRowView row)
     {
+        _ = RenderProgramLayoutAsync(row);
         ProgramFields.Children.Clear();
         ProgramFieldsScroll?.ScrollToTop();
         if (row == null) return;
@@ -935,6 +988,9 @@ public partial class ProgramManagementControl : UserControl
 
     private void ShowTransitionConditions(DataRowView transition)
     {
+        StepTransitionsGroup.Header = TryGetSequenceStepNumber(transition) is int position
+            ? $"Переходы и условия шага {position}"
+            : "Переходы и условия";
         try
         {
             _conditionStep = (_referencedSteps?.Cast<DataRowView>() ?? Enumerable.Empty<DataRowView>())
@@ -945,6 +1001,7 @@ public partial class ProgramManagementControl : UserControl
         catch (Exception ex) when (ex is InvalidOperationException or FormatException or OverflowException)
         {
             ConditionsGrid.ItemsSource = null;
+            StepTransitionsGroup.Header = "Переходы и условия";
             SetStatus("Условия перехода недоступны: " + ex.Message);
         }
     }
@@ -1019,13 +1076,12 @@ public partial class ProgramManagementControl : UserControl
     {
         var table = await _repository.GetAllSequenceParametersAsync(context);
         _parameterTypes = await GetParameterLookupAsync("Type");
-        var program = new DataView(table) { RowFilter = "[Step_Number] = 0" };
-        var steps = new DataView(table) { RowFilter = "[Step_Number] > 0" };
-        var protectedFields = await _repository.GetNonEditableColumnsAsync(ProgramManagementRepository.ParameterTable);
+        var columns = await _repository.GetParameterViewColumnsAsync();
+        var protectedFields = columns.Where(column => column.IsReadOnly || column.IsIdentity)
+            .Select(column => column.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         _nonEditableColumns["programParams"] = protectedFields;
         _nonEditableColumns["stepParams"] = protectedFields;
-        ProgramParamsGrid.ItemsSource = program;
-        StepParamsGrid.ItemsSource = steps;
+        LoadParameterViews(table, columns);
     }
 
     private IReadOnlyList<LookupOption> _parameterTypes = Array.Empty<LookupOption>();
@@ -1047,9 +1103,7 @@ public partial class ProgramManagementControl : UserControl
                 : await service.TryGetAsync("Program", ProgramManagementRepository.ParameterTable, fieldName,
                     explicitLookupTable: table, explicitLookupKeyField: field.LookupKeyField, explicitLookupDisplayField: "Name");
             if (options.Count > 0)
-                return fieldName == "Type" ? options.Select(option => new LookupOption { Key = option.Key,
-                    Display = option.Display.StartsWith(option.Key + " · ", StringComparison.Ordinal)
-                        ? option.Display[(option.Key.Length + 3)..] : option.Display }).ToList() : options;
+                return options;
         }
         return Array.Empty<LookupOption>();
     }
@@ -1164,54 +1218,118 @@ public partial class ProgramManagementControl : UserControl
         }
     }
 
-    private async void MoveStep_Click(object sender, RoutedEventArgs e)
+    private const string StepDragFormat = "Configurator.ProgramStep";
+    private DataRowView _stepDragSource;
+    private Point _stepDragStart;
+
+    private bool CanReorderSteps => !_loading && !_contextChangePending && _repository != null &&
+        CurrentContext?.SeqRecordValue != null && UserAuthorizationService.Has(Permission.EditData);
+
+    private DataRowView GetStepUnderPointer(object source) =>
+        source is DependencyObject element &&
+        ItemsControl.ContainerFromElement(TransitionsGrid, element) is DataGridRow { Item: DataRowView row }
+            ? row : null;
+
+    private void TransitionsGrid_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (_loading || _contextChangePending ||
-            !UserAuthorizationService.Require(Permission.EditData) ||
-            TransitionsGrid.SelectedItem is not DataRowView selected ||
-            sender is not Button button ||
-            !int.TryParse(Convert.ToString(button.Tag, CultureInfo.InvariantCulture), out int direction)) return;
-        var timer = System.Diagnostics.Stopwatch.StartNew();
+        _stepDragSource = null;
+        if (!CanReorderSteps) return;
+        for (var element = e.OriginalSource as Visual; element != null; element = System.Windows.Media.VisualTreeHelper.GetParent(element) as Visual)
+        {
+            if (element is Thumb or DataGridRow) return;
+            if (element is not DataGridRowHeader) continue;
+            _stepDragSource = GetStepUnderPointer(element);
+            _stepDragStart = e.GetPosition(TransitionsGrid);
+            return;
+        }
+    }
+
+    private void TransitionsGrid_PreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed)
+        {
+            _stepDragSource = null;
+            return;
+        }
+        if (_stepDragSource is not { } source || !CanReorderSteps || !TransitionsGrid.Items.Contains(source)) return;
+        var distance = e.GetPosition(TransitionsGrid) - _stepDragStart;
+        if (Math.Abs(distance.X) < SystemParameters.MinimumHorizontalDragDistance &&
+            Math.Abs(distance.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+        _stepDragSource = null;
         if (!CanDiscardPendingEdits()) return;
+        e.Handled = true;
+        DragDrop.DoDragDrop(TransitionsGrid, new DataObject(StepDragFormat, source), DragDropEffects.Move);
+    }
+
+    private bool TryGetStepDrop(DragEventArgs e, out DataRowView source, out int targetNumber)
+    {
+        source = e.Data.GetData(StepDragFormat, false) as DataRowView;
+        targetNumber = 0;
+        var target = GetStepUnderPointer(e.OriginalSource);
+        if (!CanReorderSteps || source == null || !TransitionsGrid.Items.Contains(source) ||
+            TryGetSequenceStepNumber(source) is not int current || TryGetSequenceStepNumber(target) is not int number ||
+            current == number) return false;
+        targetNumber = number;
+        return true;
+    }
+
+    private void TransitionsGrid_PreviewDragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = TryGetStepDrop(e, out _, out _) ? DragDropEffects.Move : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private async void TransitionsGrid_PreviewDrop(object sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        if (!TryGetStepDrop(e, out var source, out int targetNumber) || !CanDiscardPendingEdits())
+        {
+            e.Effects = DragDropEffects.None;
+            return;
+        }
+
+        var numbers = TransitionsGrid.Items.OfType<DataRowView>()
+            .Select(TryGetSequenceStepNumber).ToArray();
+        if (numbers.Any(number => !number.HasValue))
+        {
+            e.Effects = DragDropEffects.None;
+            SetStatus("Не удалось определить номера шагов. Обновите последовательность.");
+            return;
+        }
         var context = CopyContext(CurrentContext);
-        var original = ToValues(selected.Row, DataRowVersion.Current);
+        var original = ToValues(source.Row, DataRowVersion.Current);
         _contextChangePending = true;
         bool?[] enabled = SetContextGridsEnabled(false);
         try
         {
-            int current = Convert.ToInt32(original["SeqStep_Number"]);
-            var neighbor = TransitionsGrid.Items.OfType<DataRowView>()
-                .Where(item => direction * (long)(Convert.ToInt32(item["SeqStep_Number"]) - current) > 0)
-                .OrderBy(item => Math.Abs((long)Convert.ToInt32(item["SeqStep_Number"]) - current)).FirstOrDefault();
-            if (neighbor == null) return;
-            var changes = await _repository.SwapStepAssignmentsAsync(context, original, ToValues(neighbor.Row, DataRowVersion.Current));
-            string warning = changes.Count == 0 ? null : RaiseJournal(ProgramManagementRepository.TransitionTable,
-                ChangeJournalOperationKind.Composite, null, null, IdentityFor(ProgramManagementRepository.TransitionTable, original),
-                $"Обмен привязок шагов между позициями {current} и {neighbor["SeqStep_Number"]}", changes);
-            foreach (var change in changes)
+            var result = await _repository.ReorderStepWithJournalAsync(context, original, targetNumber,
+                numbers.Select(number => number.Value).ToArray());
+            string warning = RaiseJournal(ProgramManagementRepository.TransitionTable, ChangeJournalOperationKind.Composite,
+                null, null, IdentityFor(ProgramManagementRepository.TransitionTable, original),
+                $"Шаг {original["SeqStep_Number"]} перенесён на позицию {result.NewStepNumber}",
+                result.Changes, ChangeJournalRestoreKind.ProgramStepMove, result.RestorePayloadJson);
+            if (!await LoadSequenceChildrenAsync(afterCommittedChange: true, postCommitWarning: warning)) return;
+            var moved = TransitionsGrid.Items.OfType<DataRowView>()
+                .FirstOrDefault(row => TryGetSequenceStepNumber(row) == result.NewStepNumber);
+            if (moved != null)
             {
-                var row = Equals(change.IdentityBefore["SeqStep_Number"].ToObject(), original["SeqStep_Number"]) ? selected.Row : neighbor.Row;
-                foreach (var field in change.After)
-                    if (!System.Collections.StructuralComparisons.StructuralEqualityComparer.Equals(change.Before[field.Key].ToObject(), field.Value.ToObject()))
-                        row[field.Key] = field.Value.ToObject() ?? DBNull.Value;
-                row.AcceptChanges();
+                TransitionsGrid.SelectedItem = moved;
+                TransitionsGrid.ScrollIntoView(moved);
+                ShowTransitionConditions(moved);
+                SyncTreeToContext();
             }
-            TransitionsGrid.SelectedItem = neighbor;
-            TransitionsGrid.ScrollIntoView(neighbor);
-            RefreshSequenceTreeFromGrids();
-            ShowTransitionConditions(neighbor);
-            SetStatus($"Шаг выбран на позиции {neighbor["SeqStep_Number"]}." + FormatJournalWarning(warning));
+            SetStatus($"Шаг перенесён на позицию {result.NewStepNumber}." + FormatJournalWarning(warning));
         }
-        catch (Exception ex) { SetStatus("Не удалось переместить вхождение: " + Configurator.Infrastructure.UserErrorMessage.Format(ex)); }
+        catch (Exception ex)
+        {
+            SetStatus("Не удалось перенести шаг: " + Configurator.Infrastructure.UserErrorMessage.Format(ex));
+        }
         finally
         {
-            RestoreContextGridsEnabled(enabled);
             _contextChangePending = false;
-            SessionTestLog.Trace("PROGRAM-PERF", $"swap-ms={timer.ElapsedMilliseconds}; offline={_offlineSource != null}");
+            RestoreContextGridsEnabled(enabled);
         }
-
     }
-
 
     private async void ExportProgramAwl_Click(object sender, RoutedEventArgs e)
     {
@@ -1419,10 +1537,17 @@ public partial class ProgramManagementControl : UserControl
                 panel.Children.Add(types);
                 editors.Add((column, () => types.SelectedValue as string));
             }
-            else if (parameter && (column.DataType.Equals("bit", StringComparison.OrdinalIgnoreCase)
-                || IsParameterFlag(column.Name)))
+            else if (parameter && IsParameterFlag(column))
             {
-                var toggle = ParameterToggle(column.Name, required ? false : null, !required);
+                var value = new TextBox();
+                if (defaults != null && defaults.TryGetValue(column.Name, out var defaultValue))
+                    value.Text = Convert.ToString(defaultValue, CultureInfo.InvariantCulture);
+                panel.Children.Add(InputPlaceholder.Flag(column, value));
+                editors.Add((column, () => value.Text));
+            }
+            else if (parameter && column.DataType.Equals("bit", StringComparison.OrdinalIgnoreCase))
+            {
+                var toggle = ParameterToggle(required ? false : null, !required);
                 panel.Children.Add(toggle);
                 editors.Add((column, () => toggle.IsChecked switch { true => "1", false => "0", null => null }));
             }
@@ -1903,7 +2028,7 @@ public partial class ProgramManagementControl : UserControl
         var draft = selected.Row.Table.Clone();
         draft.ImportRow(selected.Row);
         var fields = new UniformGrid { Columns = 3, Margin = new Thickness(6, 8, 6, 12) };
-        var inputs = new List<Control>();
+        var inputs = new List<FrameworkElement>();
         foreach (DataColumn column in draft.Columns)
         {
             if (MainWindow.HideLanguageField(column.ColumnName) ||
@@ -1911,7 +2036,7 @@ public partial class ProgramManagementControl : UserControl
             bool readOnly = column.ReadOnly || protectedColumns.Contains(column.ColumnName) ||
                 ProtectedContextColumns.Contains(column.ColumnName) || column.ColumnName == "Record";
             var field = new StackPanel { Margin = new Thickness(6, 4, 6, 4) };
-            Control input;
+            FrameworkElement input;
             DependencyProperty property;
             bool isType = tag != "sequences" && column.ColumnName.Equals("Type", StringComparison.OrdinalIgnoreCase);
             if (isType || (!readOnly && column.ColumnName.Equals("Unit", StringComparison.OrdinalIgnoreCase) && units.Count > 0))
@@ -1931,10 +2056,25 @@ public partial class ProgramManagementControl : UserControl
                 input = combo;
                 property = null;
             }
-            else if (column.DataType == typeof(bool) || IsParameterFlag(column.ColumnName))
+            else if (tag != "sequences" && IsParameterFlag(new ColumnInfo { Name = column.ColumnName, DataType = column.DataType.Name }))
+            {
+                var current = selected[column.ColumnName];
+                var value = new TextBox { Text = current != DBNull.Value && Convert.ToBoolean(current) ? "1" : "0" };
+                void StoreFlag() => draft.Rows[0][column] =
+                    Convert.ChangeType(value.Text == "1" ? 1 : 0, column.DataType, CultureInfo.InvariantCulture);
+                if (!readOnly)
+                {
+                    if (current == DBNull.Value) StoreFlag();
+                    value.TextChanged += (_, _) => StoreFlag();
+                }
+                input = InputPlaceholder.Flag(new ColumnInfo { Name = column.ColumnName, DataType = column.DataType.Name }, value);
+                input.IsEnabled = !readOnly;
+                property = null;
+            }
+            else if (column.DataType == typeof(bool))
             {
                 var value = selected[column.ColumnName];
-                var toggle = ParameterToggle(column.ColumnName, value == DBNull.Value ? null : Convert.ToBoolean(value), column.AllowDBNull);
+                var toggle = ParameterToggle(value == DBNull.Value ? null : Convert.ToBoolean(value), column.AllowDBNull);
                 if (!readOnly && value == DBNull.Value && toggle.IsChecked == false)
                     draft.Rows[0][column] = Convert.ChangeType(0, column.DataType, CultureInfo.InvariantCulture);
                 toggle.IsEnabled = !readOnly;
@@ -1959,7 +2099,8 @@ public partial class ProgramManagementControl : UserControl
                 ValidatesOnExceptions = true,
                 TargetNullValue = string.Empty
             });
-            field.Children.Add(new Label { Content = new TextBlock { Text = column.ColumnName }, Target = input, Padding = new Thickness(0, 0, 0, 2) });
+            var labelTarget = input is Border { Child: UniformGrid segments } ? (FrameworkElement)segments.Children[0] : input;
+            field.Children.Add(new Label { Content = new TextBlock { Text = column.ColumnName }, Target = labelTarget, Padding = new Thickness(0, 0, 0, 2) });
             field.Children.Add(input);
             fields.Children.Add(field);
             inputs.Add(input);
@@ -2015,14 +2156,14 @@ public partial class ProgramManagementControl : UserControl
             => Binding.DoNothing;
     }
 
-    private static bool IsParameterFlag(string name)
-        => name.Replace("_", "").Equals("UseActValue", StringComparison.OrdinalIgnoreCase)
-            || name.Replace("_", "").Equals("UseHisterezis", StringComparison.OrdinalIgnoreCase);
+    private static bool IsParameterFlag(ColumnInfo column)
+        => column.Name.StartsWith("Use_", StringComparison.OrdinalIgnoreCase) && InputPlaceholder.IsFlag(column)
+            || column.Name.Replace("_", "").Equals("UseActValue", StringComparison.OrdinalIgnoreCase)
+            || column.Name.Replace("_", "").Equals("UseHisterezis", StringComparison.OrdinalIgnoreCase);
 
-    internal static ToggleButton ParameterToggle(string name, bool? value, bool nullable)
+    private static ToggleButton ParameterToggle(bool? value, bool nullable)
     {
-        bool threeState = nullable && !IsParameterFlag(name);
-        var button = new ToggleButton { IsThreeState = threeState, IsChecked = threeState ? value : value.GetValueOrDefault(), MinHeight = 27 };
+        var button = new ToggleButton { IsThreeState = nullable, IsChecked = nullable ? value : value.GetValueOrDefault(), MinHeight = 27 };
         void UpdateLabel() => button.Content = button.IsChecked switch { true => "Да", false => "Нет", null => "—" };
         UpdateLabel();
         button.Checked += (_, _) => UpdateLabel();
@@ -2119,7 +2260,7 @@ public partial class ProgramManagementControl : UserControl
             if (TryGetSequenceStepNumber(row) is not > 0) continue;
             int number = TryGetSequenceStepNumber(row).Value;
             string name = Convert.ToString(GetValue(row.Row, "Name_L1") ?? GetValue(row.Row, "NameL1"));
-            yield return new TransitionDestination(number, string.IsNullOrWhiteSpace(name) ? $"{number}" : $"{number} · {name}");
+            yield return new TransitionDestination(number, LookupOptionDisplayFormatter.FormatLabel(number.ToString(CultureInfo.InvariantCulture), name));
         }
     }
 
@@ -2146,14 +2287,15 @@ public partial class ProgramManagementControl : UserControl
         }
         bool parameterType = e.PropertyName.Equals("Type", StringComparison.OrdinalIgnoreCase) &&
             (gridKey.Equals("stepParams", StringComparison.OrdinalIgnoreCase) || gridKey.Equals("programParams", StringComparison.OrdinalIgnoreCase));
-        if (parameterType && _parameterTypes.Count > 0)
+        if (parameterType && _parameterViewNames != null)
         {
             e.Column = new DataGridTextColumn
             {
                 Header = e.PropertyName, Binding = new Binding("[Type]") { Mode = BindingMode.OneWay,
-                    Converter = new ParameterNameConverter(_parameterTypes) }
+                    Converter = _parameterViewNames }
             };
         }
+        if (IsParameterView(grid)) ConfigureParameterHeader(grid, e.Column, e.PropertyName);
         bool protectedColumn = ProtectedContextColumns.Contains(e.PropertyName) || parameterType ||
             (_nonEditableColumns.TryGetValue(gridKey, out var nonEditable) && nonEditable.Contains(e.PropertyName));
         if (!protectedColumn) return;
@@ -2213,8 +2355,10 @@ public partial class ProgramManagementControl : UserControl
     {
         TransitionsGrid.ItemsSource = null;
         ConditionsGrid.ItemsSource = null;
+        StepTransitionsGroup.Header = "Переходы и условия";
         ProgramParamsGrid.ItemsSource = null;
         StepParamsGrid.ItemsSource = null;
+        ResetProgramParameterView.Visibility = ResetStepParameterView.Visibility = Visibility.Collapsed;
     }
 
     private async Task BindTableAsync(DataGrid grid, DataTable table)

@@ -85,6 +85,18 @@ public sealed partial class ProgramManagementRepository
         return GetScopedTableAsync(ParameterTable, scope, ct);
     }
 
+    internal async Task<List<ColumnInfo>> GetParameterViewColumnsAsync()
+    {
+        if (_offline == null) return await _database.GetTableColumnsAsync(ParameterTable);
+        return GetOfflineSchema(ParameterTable).Columns.Select(column => new ColumnInfo
+        {
+            Name = column.Name,
+            DataType = column.DataType,
+            IsIdentity = column.IsIdentity,
+            IsComputed = column.IsComputed || column.IsReadOnly
+        }).ToList();
+    }
+
     public async Task<HashSet<string>> GetNonEditableColumnsAsync(string tableName, CancellationToken ct = default)
     {
         if (_offline != null)
@@ -413,12 +425,16 @@ public sealed partial class ProgramManagementRepository
         int direction, CancellationToken ct = default)
         => (await MoveOfflineStepWithJournalAsync(context, original, direction, ct)).NewStepNumber;
 
-    public async Task<ProgramStepMoveJournalResult> MoveOfflineStepWithJournalAsync(ProgramContext context,
-        IReadOnlyDictionary<string, object> original,
-        int direction, CancellationToken ct = default)
+    public Task<ProgramStepMoveJournalResult> MoveOfflineStepWithJournalAsync(ProgramContext context,
+        IReadOnlyDictionary<string, object> original, int direction, CancellationToken ct = default)
+        => MoveOfflineStepCoreAsync(context, original, direction, null, null, ct);
+
+    private async Task<ProgramStepMoveJournalResult> MoveOfflineStepCoreAsync(ProgramContext context,
+        IReadOnlyDictionary<string, object> original, int direction, int? targetNumber,
+        IReadOnlyList<int> displayedNumbers, CancellationToken ct)
     {
         if (_offline == null) throw new InvalidOperationException("Перемещение Online пока не поддерживается.");
-        if (direction != -1 && direction != 1) throw new ArgumentOutOfRangeException(nameof(direction));
+        if (targetNumber == null && direction is not (-1 or 1)) throw new ArgumentOutOfRangeException(nameof(direction));
         var scope = ProgramScope(context, includeSequence: true);
         var tables = new[] { (Name: TransitionTable, Field: "SeqStep_Number"),
             (Name: ParameterTable, Field: "Step_Number"), (Name: "dbo.Prog_Recipes", Field: "Step_Number") };
@@ -456,25 +472,6 @@ public sealed partial class ProgramManagementRepository
             row.Values.TryGetPropertyValue(pair.Key, out var value) && OfflineEquals(value, pair.Value));
         int Number(ProjectRecord row, string field)
             => int.Parse(row.Values[field]?.ToString() ?? "", NumberStyles.Integer, CultureInfo.InvariantCulture);
-        var transitions = _offline.GetRecords(TransitionTable).Where(InScope).ToArray();
-        var selected = transitions.Where(row => original.All(pair =>
-            row.Values.TryGetPropertyValue(pair.Key, out var value) && OfflineEquals(value, pair.Value))).Take(2).ToArray();
-        if (selected.Length != 1) throw new InvalidOperationException("Исходное вхождение изменилось или неоднозначно.");
-        var ordered = transitions.OrderBy(row => Number(row, "SeqStep_Number")).ToArray();
-        if (ordered.Any(row => Number(row, "SeqStep_Number") <= 0)
-            || ordered.Select(row => Number(row, "SeqStep_Number")).Distinct().Count() != ordered.Length)
-            throw new InvalidOperationException("Номера вхождений должны быть положительными и уникальными.");
-        int index = Array.IndexOf(ordered, selected[0]);
-        int other = index + direction;
-        if (other < 0 || other >= ordered.Length) throw new InvalidOperationException("Вхождение уже находится на границе списка.");
-        int first = Number(selected[0], "SeqStep_Number");
-        int second = Number(ordered[other], "SeqStep_Number");
-        if (first <= 0 || second <= 0 || first == second)
-            throw new InvalidOperationException("Номера вхождений должны быть положительными и уникальными.");
-        int max = tables.SelectMany(t => _offline.GetRecords(t.Name).Where(InScope).Select(row => Number(row, t.Field)))
-            .DefaultIfEmpty(0).Max();
-        int temporary = checked(max + 1);
-
         async Task Update(ProjectTableSchema schema, ProjectRecord row, IReadOnlyDictionary<string, object?> values)
         {
             var key = schema.KeyColumns.ToDictionary(name => name, name =>
@@ -493,16 +490,29 @@ public sealed partial class ProgramManagementRepository
 
         IReadOnlyList<ChangeJournalRowChange> journalChanges = Array.Empty<ChangeJournalRowChange>();
         string journalPayload = "";
+        int second = 0;
         await _offline.ExecuteMutationTransactionAsync(async () =>
         {
+            var transitions = _offline.GetRecords(TransitionTable).Where(InScope).ToArray();
+            var selected = transitions.Where(row => original.All(pair =>
+                row.Values.TryGetPropertyValue(pair.Key, out var value) && OfflineEquals(value, pair.Value))).Take(2).ToArray();
+            if (selected.Length != 1) throw new InvalidOperationException("Исходный шаг изменился или неоднозначен.");
+            var numbers = transitions.Select(row => Number(row, "SeqStep_Number")).OrderBy(number => number).ToArray();
+            if (numbers.Any(number => number <= 0) || numbers.Distinct().Count() != numbers.Length)
+                throw new InvalidOperationException("Номера шагов должны быть положительными и уникальными.");
+            int first = Number(selected[0], "SeqStep_Number");
+            var remapNumbers = PlanStepNumberMove(numbers, first, direction, targetNumber, displayedNumbers);
+            second = remapNumbers[first];
+            int max = tables.SelectMany(table => _offline.GetRecords(table.Name).Where(InScope).Select(row => Number(row, table.Field)))
+                .DefaultIfEmpty(0).Max();
+            int temporary = checked(max + 1);
             var beforeRows = tables.ToDictionary(table => table.Name,
                 table => SnapshotRows(ReadOfflineTable(table.Name, scope)), StringComparer.OrdinalIgnoreCase);
             foreach (var table in tables)
             {
                 if (IsSharedStepParameterSchema(schemas[table.Name])) continue;
-                await ReplaceNumber(table.Name, table.Field, first, temporary);
-                await ReplaceNumber(table.Name, table.Field, second, first);
-                await ReplaceNumber(table.Name, table.Field, temporary, second);
+                foreach (var (from, to) in StepNumberUpdates(remapNumbers, first, temporary))
+                    await ReplaceNumber(table.Name, table.Field, from, to);
             }
             foreach (var row in _offline.GetRecords(TransitionTable).Where(InScope).ToArray())
             {
@@ -513,14 +523,13 @@ public sealed partial class ProgramManagementRepository
                         throw new InvalidOperationException($"В записи перехода отсутствует поле {field}.");
                     if (destination == null) continue;
                     int value = Number(row, field);
-                    if (value == first) changes[field] = second;
-                    else if (value == second) changes[field] = first;
+                    if (remapNumbers.TryGetValue(value, out int newNumber)) changes[field] = newNumber;
                 }
                 if (changes.Count > 0) await Update(transitionSchema, row, changes);
             }
             var afterRows = tables.ToDictionary(table => table.Name,
                 table => SnapshotRows(ReadOfflineTable(table.Name, scope)), StringComparer.OrdinalIgnoreCase);
-            journalChanges = BuildStepMoveJournalChanges(tables, schemas, beforeRows, afterRows, first, second);
+            journalChanges = BuildStepMoveJournalChanges(tables, schemas, beforeRows, afterRows, remapNumbers);
             journalPayload = BuildStepMoveRestorePayload(tables, afterRows);
         }, ct);
         return new ProgramStepMoveJournalResult(second, journalChanges, journalPayload);

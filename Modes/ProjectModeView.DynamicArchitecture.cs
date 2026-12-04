@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -58,13 +58,13 @@ public partial class ProjectModeView
             {
                 await LoadActualClassFieldsAsync();
                 await LoadObjectsAsync();
-                RebuildObjectFilters();
+                RefreshObjectList();
             }
-            TxtStatus.Text = $"Архитектура проекта определена по БД «{_selectedDatabase}»";
+            _status = $"Архитектура проекта определена по БД «{_selectedDatabase}»";
         }
         catch (Exception ex)
         {
-            TxtStatus.Text = $"Архитектура БД не определена: {Configurator.Infrastructure.UserErrorMessage.Format(ex)}";
+            _status = $"Архитектура БД не определена: {Configurator.Infrastructure.UserErrorMessage.Format(ex)}";
         }
         finally
         {

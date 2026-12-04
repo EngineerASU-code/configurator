@@ -29,7 +29,6 @@ public partial class ProjectModeView : UserControl
     private int _loadGeneration;
     private int _objectDetailsGeneration;
     private ClassRegistryService _classRegistry;
-    private bool _filterSelectionGuard;
     private bool _suppressClassSelectionChanged;
     private bool _suppressConfigurationListSelectionChanged;
     private ConfigurationItem _selectedConfigurationItem;
@@ -52,6 +51,9 @@ public partial class ProjectModeView : UserControl
 
     public event EventHandler OfflineProjectChanged;
     public event Action<ChangeJournalEntry> ChangeJournalRequested;
+    public event Action<string> ActionFeedback;
+    private bool _restoringObjectSelection;
+    private bool _savingObject;
     public IProjectWorkspace ActiveWorkspace => _workspace;
 
     private readonly MenuItem SaveItem = new() { Header = "Сохранить", IsEnabled = false };
@@ -66,7 +68,7 @@ public partial class ProjectModeView : UserControl
         UserAuthorizationService.Changed += (_, __) => Dispatcher.Invoke(ApplyAuthorizationUi);
         PreviewKeyDown += (_, e) =>
         {
-            if (e.Key != System.Windows.Input.Key.N || System.Windows.Input.Keyboard.Modifiers != System.Windows.Input.ModifierKeys.Control ||
+            if (!HotkeySettings.Current.Matches(HotkeyAction.ObjectAdd, e) ||
                 !ObjectList.IsVisible || !BtnNewObject.IsEnabled) return;
             e.Handled = true;
             if (!e.IsRepeat) NewObject_Click(this, e);
@@ -80,7 +82,6 @@ public partial class ProjectModeView : UserControl
         ObjectList.PreviewKeyDown += ObjectList_PreviewKeyDown;
         DeleteObjectItem.IsEnabled = false;
         SaveItem.IsEnabled = false;
-        InitializeEmptyFilterLists();
         RefreshClasses();
     }
 
@@ -118,9 +119,10 @@ public partial class ProjectModeView : UserControl
         if (_offlineProject == null) return;
         _offlineSource?.InvalidateIndex();
         if (_selectedClass != null) await LoadObjectsAsync();
+        if (_configurationKind == ConfigurationKind.AllClasses) { await LoadAllClassObjectsAsync(); return; }
         if (_configurationKind != ConfigurationKind.Class && _configurationKind != ConfigurationKind.None)
             await LoadConfigurationValuesAsync(_configurationKind);
-        RebuildObjectFilters();
+        RefreshObjectList();
     }
 
     public void ClearWorkspace()
@@ -138,18 +140,20 @@ public partial class ProjectModeView : UserControl
         _selectedRow = null;
         _selectedConfigurationItem = null;
         _configurationKind = ConfigurationKind.None;
+        UpdateObjectFiltersVisibility();
         _configurationTableName = string.Empty;
         _configurationRows = new DataTable();
         _objects = new DataTable();
         ClassList.SelectedItem = null;
         ClassList.ItemsSource = Array.Empty<ClassDefinition>();
         ConfigurationList.SelectedItem = null;
+        ZoneList.ItemsSource = Array.Empty<ConfigurationItem>();
         ConfigurationList.ItemsSource = Array.Empty<ConfigurationItem>();
         ObjectList.SelectedItem = null;
         ObjectList.ItemsSource = Array.Empty<ObjectItem>();
         TxtClassTitle.Text = string.Empty;
         TxtObjectCount.Text = string.Empty;
-        TxtStatus.Text = "Проект не выбран";
+        _status = "Проект не выбран";
         ClearObjectEditor();
         BtnNewObject.IsEnabled = DeleteConfigurationItem.IsEnabled = false;
         DeleteObjectItem.IsEnabled = SaveItem.IsEnabled = false;
@@ -162,6 +166,7 @@ public partial class ProjectModeView : UserControl
         _selectedRow = null;
         _selectedConfigurationItem = null;
         ClassList.ItemsSource = Array.Empty<ClassDefinition>();
+        ZoneList.ItemsSource = Array.Empty<ConfigurationItem>();
         ConfigurationList.ItemsSource = Array.Empty<ConfigurationItem>();
         ObjectList.ItemsSource = Array.Empty<ObjectItem>();
         TxtObjectCount.Text = string.Empty;
@@ -385,9 +390,8 @@ public partial class ProjectModeView : UserControl
                     TxtObjectCount.Text = string.Empty;
                     TxtClassTitle.Text = "Выберите конфигурацию";
                 }
-                await PopulateGlobalFilterListsAsync();
-                RebuildObjectFilters();
-                TxtStatus.Text = "Offline · классы и объекты читаются из локального проекта; SQL отключён";
+                RefreshObjectList();
+                _status = "Offline · классы и объекты читаются из локального проекта; SQL отключён";
                 configureTimer.Stop();
                 SessionTestLog.Trace("РЕЖИМ3-ПРОИЗВОДИТЕЛЬНОСТЬ", $"offline configure-total-ms={configureTimer.ElapsedMilliseconds}; sqlUsed=false; classes={_architecture.Classes.Count}");
             }
@@ -395,7 +399,7 @@ public partial class ProjectModeView : UserControl
             {
                 if (generation != _loadGeneration) return;
                 SessionTestLog.Trace("ОШИБКА-РЕЖИМ3", $"Offline ConfigureProjectAsync: {ex}");
-                TxtStatus.Text = "Ошибка локального проекта: " + Configurator.Infrastructure.UserErrorMessage.Format(ex);
+                _status = "Ошибка локального проекта: " + Configurator.Infrastructure.UserErrorMessage.Format(ex);
                 configureTimer.Stop();
                 SessionTestLog.Trace("РЕЖИМ3-ПРОИЗВОДИТЕЛЬНОСТЬ", $"offline configure-total-ms={configureTimer.ElapsedMilliseconds}; result=error; sqlUsed=false");
             }
@@ -406,15 +410,17 @@ public partial class ProjectModeView : UserControl
             ProjectUnavailableBanner.Visibility = Visibility.Visible;
             ProjectUnavailableMessage.Text = "Online-проект ещё не выбран. Откройте или выберите подключённую базу данных.";
             _selectedClass = null;
+            UpdateObjectFiltersVisibility();
             _selectedRow = null;
             _selectedConfigurationItem = null;
             ClassList.ItemsSource = Array.Empty<ClassDefinition>();
+            ZoneList.ItemsSource = Array.Empty<ConfigurationItem>();
             ConfigurationList.ItemsSource = Array.Empty<ConfigurationItem>();
             ObjectList.ItemsSource = Array.Empty<ObjectItem>();
             ClearObjectEditor();
             TxtClassTitle.Text = "Проект не выбран";
             TxtObjectCount.Text = "";
-            TxtStatus.Text = "Нет доступного проекта. Восстановите связь с БД и выберите проект.";
+            _status = "Нет доступного проекта. Восстановите связь с БД и выберите проект.";
             SessionTestLog.Trace("РЕЖИМ3-ЗАГРУЗКА", $"EARLY RETURN: no connection/database; connectionPresent={_connection != null}, database='{_selectedDatabase}'");
             configureTimer.Stop();
             SessionTestLog.Trace("РЕЖИМ3-ПРОИЗВОДИТЕЛЬНОСТЬ", $"online configure-total-ms={configureTimer.ElapsedMilliseconds}; result=no-project");
@@ -433,11 +439,12 @@ public partial class ProjectModeView : UserControl
             _selectedClass = null;
             _selectedRow = null;
             ClassList.ItemsSource = Array.Empty<ClassDefinition>();
+            ZoneList.ItemsSource = Array.Empty<ConfigurationItem>();
             ConfigurationList.ItemsSource = Array.Empty<ConfigurationItem>();
             ObjectList.ItemsSource = Array.Empty<ObjectItem>();
             ClearObjectEditor();
             TxtClassTitle.Text = "БД недоступна";
-            TxtStatus.Text = "Связь с БД потеряна. Все операции с проектом заблокированы.";
+            _status = "Связь с БД потеряна. Все операции с проектом заблокированы.";
             connectionTimer.Stop();
             SessionTestLog.Trace("РЕЖИМ3-ПРОИЗВОДИТЕЛЬНОСТЬ", $"online connection-test-ms={connectionTimer.ElapsedMilliseconds}; result=unavailable");
             configureTimer.Stop();
@@ -456,13 +463,12 @@ public partial class ProjectModeView : UserControl
         SessionTestLog.Trace("РЕЖИМ3-ПРОИЗВОДИТЕЛЬНОСТЬ", $"online project-availability-ms={availabilityTimer.ElapsedMilliseconds}");
         SessionTestLog.Trace("РЕЖИМ3-ЗАГРУЗКА", $"After RefreshProjectAvailabilityAsync: classes={_architecture.Classes.Count}, selectedClass='{_selectedClass?.Name ?? "<null>"}', selectedTable='{_selectedClass?.PrimaryStorage?.TableName ?? "<null>"}'");
         var filtersTimer = Stopwatch.StartNew();
-        await PopulateGlobalFilterListsAsync();
         if (generation != _loadGeneration) return;
         filtersTimer.Stop();
         SessionTestLog.Trace("РЕЖИМ3-ПРОИЗВОДИТЕЛЬНОСТЬ", $"online global-filters-ms={filtersTimer.ElapsedMilliseconds}");
         configureTimer.Stop();
         SessionTestLog.Trace("РЕЖИМ3-ПРОИЗВОДИТЕЛЬНОСТЬ", $"online configure-total-ms={configureTimer.ElapsedMilliseconds}; classes={_architecture.Classes.Count}");
-        SessionTestLog.Trace("РЕЖИМ3-ЗАГРУЗКА", $"ConfigureProjectAsync complete; selectedClass='{_selectedClass?.Name ?? "<null>"}', selectedTable='{_selectedClass?.PrimaryStorage?.TableName ?? "<null>"}', status='{TxtStatus.Text}'");
+        SessionTestLog.Trace("РЕЖИМ3-ЗАГРУЗКА", $"ConfigureProjectAsync complete; selectedClass='{_selectedClass?.Name ?? "<null>"}', selectedTable='{_selectedClass?.PrimaryStorage?.TableName ?? "<null>"}', status='{_status}'");
     }
 
     private void RefreshClasses()
@@ -490,61 +496,50 @@ public partial class ProjectModeView : UserControl
     private void BuildConfigurationList(IReadOnlyList<ClassDefinition> classes)
     {
         if (ConfigurationList == null) return;
-        var items = new List<ConfigurationItem>
+        if (ZoneList.Items.Count == 0) ZoneList.ItemsSource = new ConfigurationItem[]
         {
-            new(ConfigurationKind.Plc, "PLC", "PLC", true, false, null),
-            new(ConfigurationKind.Area, "Area", "Area", true, false, null),
-            new(ConfigurationKind.Objects, "Objects", "Objects", true, false, null)
+            new(ConfigurationKind.Plc, "PLC", "PLC", false, null),
+            new(ConfigurationKind.Area, "Area", "Area", false, null)
         };
+        var items = new List<ConfigurationItem>();
+        if (classes.Count > 0) items.Add(new(ConfigurationKind.AllClasses, "AllClasses", "Все", false, null));
         items.AddRange(classes.Select(cls => new ConfigurationItem(
-            ConfigurationKind.Class, cls.Name, cls.Name, false, false, cls)));
-        var view = new System.Windows.Data.ListCollectionView(items);
-        view.GroupDescriptions.Add(new System.Windows.Data.PropertyGroupDescription(nameof(ConfigurationItem.GroupTitle)));
-        ConfigurationList.ItemsSource = view;
+            ConfigurationKind.Class, cls.Name, cls.Name, false, cls)));
+        ConfigurationList.ItemsSource = items;
     }
 
     private async void ConfigurationList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_suppressConfigurationListSelectionChanged) return;
-        var previousItem = e.RemovedItems.OfType<ConfigurationItem>().FirstOrDefault();
-        if (ConfigurationList.SelectedItem is not ConfigurationItem item || item.IsSeparator)
-        {
-            if (ConfigurationList.SelectedItem == null && e.RemovedItems.Count > 0)
-            {
-                if (previousItem?.Class != null)
-                {
-                    bool canLeave = previousItem.Class.Name.Equals("Program", StringComparison.OrdinalIgnoreCase)
-                        ? await ProgramManagementEditor.PrepareToLeaveProgramAsync()
-                        : previousItem.Class.Name.Equals("Matrix", StringComparison.OrdinalIgnoreCase)
-                            ? await MatrixCatalogEditor.PrepareForContextChangeAsync()
-                            : true;
-                    if (!canLeave)
-                    {
-                        _suppressConfigurationListSelectionChanged = true;
-                        ConfigurationList.SelectedItem = previousItem;
-                        _suppressConfigurationListSelectionChanged = false;
-                        return;
-                    }
-                }
-                ClassList.SelectedItem = null;
-            }
-            return;
-        }
-        if (previousItem?.Class != null && !SameSpecialConfiguration(previousItem.Class, item.Class))
+        var list = (ListBox)sender;
+        var otherList = ReferenceEquals(list, ZoneList) ? ConfigurationList : ZoneList;
+        var previousItem = e.RemovedItems.OfType<ConfigurationItem>().FirstOrDefault() ?? otherList.SelectedItem as ConfigurationItem;
+        var item = list.SelectedItem as ConfigurationItem;
+        if (previousItem?.Class != null && !SameSpecialConfiguration(previousItem.Class, item?.Class))
         {
             bool canLeave = previousItem.Class.Name.Equals("Program", StringComparison.OrdinalIgnoreCase)
                 ? await ProgramManagementEditor.PrepareToLeaveProgramAsync()
                 : previousItem.Class.Name.Equals("Matrix", StringComparison.OrdinalIgnoreCase)
                     ? await MatrixCatalogEditor.PrepareForContextChangeAsync()
                     : true;
+            if (!ReferenceEquals(list.SelectedItem, item)) return;
             if (!canLeave)
             {
                 _suppressConfigurationListSelectionChanged = true;
-                ConfigurationList.SelectedItem = previousItem;
+                list.SelectedItem = e.RemovedItems.Contains(previousItem) ? previousItem : null;
                 _suppressConfigurationListSelectionChanged = false;
                 return;
             }
         }
+        if (item == null)
+        {
+            if (e.RemovedItems.Count > 0 && otherList.SelectedItem == null) ClassList.SelectedItem = null;
+            return;
+        }
+
+        _suppressConfigurationListSelectionChanged = true;
+        otherList.SelectedItem = null;
+        _suppressConfigurationListSelectionChanged = false;
         _selectedConfigurationItem = item;
         if (item.Kind == ConfigurationKind.Class && item.Class != null)
         {
@@ -553,6 +548,12 @@ public partial class ProjectModeView : UserControl
         }
         _selectedClass = null;
         if (ClassList.SelectedItem != null) ClassList.SelectedItem = null;
+        if (item.Kind == ConfigurationKind.AllClasses)
+        {
+            await LoadAllClassObjectsAsync();
+            return;
+        }
+        CancelLoad();
         await LoadConfigurationValuesAsync(item.Kind);
     }
 
@@ -564,26 +565,12 @@ public partial class ProjectModeView : UserControl
 
     private async Task LoadConfigurationValuesAsync(ConfigurationKind kind, string preferredConfigurationKey = null)
     {
-        if (kind == ConfigurationKind.Objects)
-        {
-            _configurationKind = kind;
-            _configurationTableName = _configurationKeyColumn = _configurationDisplayColumn = string.Empty;
-            _objects = _configurationRows = new DataTable();
-            ObjectList.ItemsSource = Array.Empty<ObjectItem>();
-            ClearObjectEditor();
-            TxtClassTitle.Text = "Objects";
-            TxtObjectCount.Text = string.Empty;
-            TxtStatus.Text = string.Empty;
-            UpdateObjectFilterIndicator();
-            ApplyAuthorizationUi();
-            await LoadAssemblyListAsync();
-            return;
-        }
         string selectedConfigurationKey = !string.IsNullOrWhiteSpace(preferredConfigurationKey)
             ? preferredConfigurationKey
             : _configurationKind == kind ? GetConfigurationKeyValue() : string.Empty;
         var workspace = _workspace;
         _configurationKind = kind;
+        UpdateObjectFiltersVisibility();
         _configurationTableName = string.Empty;
         _objects = _configurationRows = new DataTable();
         ObjectList.ItemsSource = null;
@@ -591,7 +578,6 @@ public partial class ProjectModeView : UserControl
         BtnNewObject.IsEnabled = DeleteConfigurationItem.IsEnabled = false;
         TxtObjectCount.Text = string.Empty;
         TxtClassTitle.Text = kind == ConfigurationKind.Plc ? "PLC" : "Area";
-        UpdateObjectFilterIndicator();
         var names = kind == ConfigurationKind.Plc ? new[] { "dbo.PLC", "dbo.PLCs" } : new[] { "dbo.Areas", "dbo.Area" };
         ProjectTableSchema schema = null;
         try
@@ -606,12 +592,12 @@ public partial class ProjectModeView : UserControl
         }
         catch (Exception ex)
         {
-            if (workspace == _workspace && _configurationKind == kind) TxtStatus.Text = Infrastructure.UserErrorMessage.Format(ex);
+            if (workspace == _workspace && _configurationKind == kind) _status = Infrastructure.UserErrorMessage.Format(ex);
             return;
         }
         if (schema == null || schema.Columns.Count == 0)
         {
-            TxtStatus.Text = $"В проекте отсутствует справочник {kind}.";
+            _status = $"В проекте отсутствует справочник {kind}.";
             return;
         }
         _configurationTableName = schema.TableName;
@@ -671,13 +657,12 @@ public partial class ProjectModeView : UserControl
             DeleteConfigurationItem.IsEnabled = false;
             DeleteObjectItem.Visibility = Visibility.Collapsed;
             SaveItem.Visibility = Visibility.Visible;
-            BtnObjectSearch.IsEnabled = BtnObjectFilter.IsEnabled = false;
-            TxtStatus.Text = $"Offline · справочник {kind}: {items.Count} значений";
+            _status = $"Offline · справочник {kind}: {items.Count} значений";
             ApplyAuthorizationUi();
             return;
         }
         _configurationKind = kind;
-        UpdateObjectFilterIndicator();
+        UpdateObjectFiltersVisibility();
         _configurationRows = new DataTable();
 
         // dbo.Areas.Record is the relationship key stored in object tables' Area field.
@@ -694,7 +679,6 @@ public partial class ProjectModeView : UserControl
         BtnNewObject.IsEnabled = UserAuthorizationService.Has(Permission.ManageObjects);
         DeleteObjectItem.Visibility = Visibility.Collapsed;
         SaveItem.Visibility = Visibility.Visible;
-        BtnObjectSearch.IsEnabled = BtnObjectFilter.IsEnabled = false;
 
         if (_connection == null || string.IsNullOrWhiteSpace(_selectedDatabase)) return;
         try
@@ -754,7 +738,7 @@ public partial class ProjectModeView : UserControl
                 SessionTestLog.Trace("РЕЖИМ3-ПРЕВЬЮ", $"Configuration preview empty: kind={kind}, table='{_configurationTableName}', offline={_offlineProject != null}");
             }
             TxtObjectCount.Text = $"{items.Count} значений";
-            TxtStatus.Text = $"{TxtClassTitle.Text}: {items.Count}";
+            _status = $"{TxtClassTitle.Text}: {items.Count}";
             ApplyAuthorizationUi();
         }
         catch (Exception ex)
@@ -762,7 +746,7 @@ public partial class ProjectModeView : UserControl
             if (workspace != _workspace || _configurationKind != kind) return;
             _configurationTableName = string.Empty;
             BtnNewObject.IsEnabled = false;
-            TxtStatus.Text = $"Не удалось загрузить конфигурацию: {Configurator.Infrastructure.UserErrorMessage.Format(ex)}";
+            _status = $"Не удалось загрузить конфигурацию: {Configurator.Infrastructure.UserErrorMessage.Format(ex)}";
         }
     }
 
@@ -839,14 +823,24 @@ public partial class ProjectModeView : UserControl
         SessionTestLog.Trace("РЕЖИМ3-КЛАССЫ", $"RefreshClasses completed: total={_architecture.Classes.Count}, available={_architecture.Classes.Count(c => c.Available)}, selected='{_selectedClass?.Name ?? "<null>"}'");
     }
 
+    private Task _classSelectionLoad = Task.CompletedTask;
+
     private async void ClassList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_suppressClassSelectionChanged) return;
+        var load = _classSelectionLoad = LoadClassSelectionAsync();
+        try { await load; }
+        catch (Exception ex) { SessionTestLog.Trace("КЛАСС-РЕЖИМ3", ex.ToString()); }
+    }
+
+    private async Task LoadClassSelectionAsync()
+    {
         if (ClassList.SelectedItem is not ClassDefinition cls)
         {
             ResetProgramTools();
             CancelLoad();
             _selectedClass = null;
+            UpdateObjectFiltersVisibility();
             _selectedRow = null;
             _selectedConfigurationItem = null;
             _objects = new DataTable();
@@ -855,9 +849,8 @@ public partial class ProjectModeView : UserControl
             ClearObjectEditor();
             TxtObjectCount.Text = string.Empty;
             TxtClassTitle.Text = string.Empty;
-            TxtStatus.Text = "Выберите конфигурацию";
+            _status = "Выберите конфигурацию";
             BtnNewObject.IsEnabled = DeleteObjectItem.IsEnabled = SaveItem.IsEnabled = false;
-            BtnObjectSearch.IsEnabled = BtnObjectFilter.IsEnabled = false;
             return;
         }
         CancelLoad();
@@ -870,18 +863,20 @@ public partial class ProjectModeView : UserControl
         ClearObjectEditor();
         SessionTestLog.Trace("РЕЖИМ3-КЛАСС", $"Selected class='{cls.Name}', classNumber={cls.ClassNumber}, primaryStorage='{cls.PrimaryStorage?.TableName ?? "<null>"}', fieldCount={cls.Fields?.Count ?? 0}, database='{_selectedDatabase}'");
         _configurationKind = ConfigurationKind.Class;
-        UpdateObjectFilterIndicator();
+        UpdateObjectFiltersVisibility();
         DeleteObjectItem.Visibility = SaveItem.Visibility = Visibility.Visible;
-        BtnObjectSearch.IsEnabled = BtnObjectFilter.IsEnabled = true;
-        _selectedConfigurationItem = new ConfigurationItem(ConfigurationKind.Class, cls.Name, cls.Name, false, false, cls);
+        _selectedConfigurationItem = new ConfigurationItem(ConfigurationKind.Class, cls.Name, cls.Name, false, cls);
         DeleteConfigurationItem.IsEnabled = false;
         DeleteConfigurationItem.Visibility = Visibility.Collapsed;
         await LoadActualClassFieldsAsync();
+        if (!ReferenceEquals(_selectedClass, cls) || _configurationKind != ConfigurationKind.Class) return;
         TxtClassTitle.Text = cls.Name;
         BtnNewObject.IsEnabled = !string.IsNullOrWhiteSpace(cls.PrimaryStorage?.TableName) && !string.IsNullOrWhiteSpace(_selectedDatabase);
         ClearObjectEditor();
         await LoadObjectsAsync();
-        RebuildObjectFilters();
+        if (!ReferenceEquals(_selectedClass, cls) || _configurationKind != ConfigurationKind.Class) return;
+        RefreshObjectList();
+        SelectOverviewObject(cls);
         ConfigureProgramToolsForClass(cls);
     }
 
@@ -944,6 +939,22 @@ public partial class ProjectModeView : UserControl
         }
     }
 
+    private static async Task<List<ProjectRecord>> ReadProjectRowsAsync(IProjectWorkspace workspace, string table,
+        Dictionary<string, object> filters, Func<bool> current)
+    {
+        var result = new List<ProjectRecord>();
+        for (int i = 1; current(); i++)
+        {
+            var page = await workspace.ReadPageAsync(new ProjectReadQuery
+            {
+                TableName = table, PageNumber = i, PageSize = 250, Filters = filters
+            });
+            result.AddRange(page.Items);
+            if (i >= page.TotalPages || page.Items.Count == 0) break;
+        }
+        return result;
+    }
+
     private async Task LoadObjectsAsync()
     {
         CancelLoad();
@@ -961,7 +972,7 @@ public partial class ProjectModeView : UserControl
             ClearObjectEditor();
             TxtObjectCount.Text = string.Empty;
             SessionTestLog.Trace("РЕЖИМ3-ОБЪЕКТЫ", $"EARLY RETURN: storageMissing={_selectedClass?.PrimaryStorage == null}, databaseMissing={string.IsNullOrWhiteSpace(_selectedDatabase)}");
-            TxtStatus.Text = _selectedClass?.PrimaryStorage == null ? "Выберите конфигурацию." : "Проект не выбран.";
+            _status = _selectedClass?.PrimaryStorage == null ? "Выберите конфигурацию." : "Проект не выбран.";
             return;
         }
 
@@ -974,14 +985,13 @@ public partial class ProjectModeView : UserControl
             {
                 if (_offlineReader == null) _offlineReader = new ClassArchitectureReader(_offlineSource ?? new OfflineProjectDataSource(_offlineProject));
                 var mappedTable = (_offlineSource ?? new OfflineProjectDataSource(_offlineProject)).ResolveTableName(listTable);
-                var loadedOfflineObjects = await _offlineReader.ReadRowsAsync(mappedTable, 5000, ct);
+                var loadedOfflineObjects = await _offlineReader.ReadRowsAsync(mappedTable, take: null, ct);
                 if (ct.IsCancellationRequested || generation != _loadGeneration || !ReferenceEquals(requestedClass, _selectedClass) || requestedDatabase != _selectedDatabase) return;
                 _objects = loadedOfflineObjects;
                 ObjectList.ItemsSource = null;
-                RebuildObjectFilters();
-                ApplyObjectFilters();
+                RefreshObjectList();
                 SelectInitialObjectForPreview();
-                TxtStatus.Text = $"Offline · {_selectedClass.Name} · объектов: {_objects.Rows.Count}";
+                _status = $"Offline · {_selectedClass.Name} · объектов: {_objects.Rows.Count}";
                 ApplyAuthorizationUi();
                 return;
             }
@@ -990,8 +1000,8 @@ public partial class ProjectModeView : UserControl
             SessionTestLog.Trace("РЕЖИМ3-ОБЪЕКТЫ", $"Schema response: table='{listTable}', columns={columns.Count}, names=[{string.Join(", ", columns.Select(c => c.Name))}]");
             if (columns.Count == 0) { SessionTestLog.Trace("РЕЖИМ3-ОБЪЕКТЫ", "EARLY RETURN: database returned zero columns"); return; }
             var order = columns.Take(3).Select(x => x.Name).ToList();
-            SessionTestLog.Trace("SQL-ЗАПРОС", $"Mode3 objects: SELECT * FROM [{listTable.Replace(".", "].[")}] ORDER BY [{string.Join("], [", order)}] OFFSET 0 ROWS FETCH NEXT 5000 ROWS ONLY; table='{listTable}'");
-            var loadedObjects = await db.GetTableDataPageAsync(listTable, 1, 5000, order, null, ct);
+            SessionTestLog.Trace("SQL-ЗАПРОС", $"Mode3 objects: SELECT * FROM [{listTable.Replace(".", "].[")}] ORDER BY [{string.Join("], [", order)}] OFFSET 0 ROWS FETCH NEXT {int.MaxValue} ROWS ONLY; table='{listTable}'");
+            var loadedObjects = await db.GetTableDataPageAsync(listTable, 1, int.MaxValue, order, null, ct);
             if (ct.IsCancellationRequested || generation != _loadGeneration || !ReferenceEquals(requestedClass, _selectedClass) || requestedDatabase != _selectedDatabase)
             {
                 SessionTestLog.Trace("РЕЖИМ3-ОБЪЕКТЫ", $"STALE RESULT IGNORED: requestedClass='{requestedClass?.Name}', currentClass='{_selectedClass?.Name}', requestedDatabase='{requestedDatabase}', currentDatabase='{_selectedDatabase}'");
@@ -1000,18 +1010,17 @@ public partial class ProjectModeView : UserControl
             _objects = loadedObjects;
             ObjectList.ItemsSource = null;
             SessionTestLog.Trace("РЕЖИМ3-ОБЪЕКТЫ", $"Query response: rows={_objects.Rows.Count}, columns={_objects.Columns.Count}, columnNames=[{string.Join(", ", _objects.Columns.Cast<DataColumn>().Select(c => c.ColumnName))}]");
-            RebuildObjectFilters();
-            ApplyObjectFilters();
+            RefreshObjectList();
             SelectInitialObjectForPreview();
             ApplyAuthorizationUi();
-            TxtStatus.Text = $"{_selectedClass.Name} · объектов: {_objects.Rows.Count}";
-            SessionTestLog.Trace("РЕЖИМ3-ОБЪЕКТЫ", $"END OK: rows={_objects.Rows.Count}, status='{TxtStatus.Text}'");
+            _status = $"{_selectedClass.Name} · объектов: {_objects.Rows.Count}";
+            SessionTestLog.Trace("РЕЖИМ3-ОБЪЕКТЫ", $"END OK: rows={_objects.Rows.Count}, status='{_status}'");
         }
         catch (OperationCanceledException) { SessionTestLog.Trace("РЕЖИМ3-ОБЪЕКТЫ", "CANCELLED: load token cancelled"); }
         catch (Exception ex)
         {
             SessionTestLog.Trace("ОШИБКА-РЕЖИМ3-ОБЪЕКТЫ", ex.ToString());
-            TxtStatus.Text = $"Не удалось загрузить объекты: {Configurator.Infrastructure.UserErrorMessage.Format(ex)}";
+            _status = $"Не удалось загрузить объекты: {Configurator.Infrastructure.UserErrorMessage.Format(ex)}";
         }
     }
 
@@ -1023,16 +1032,31 @@ public partial class ProjectModeView : UserControl
             var row = table.Rows[i];
             string plc = row.Table.Columns.Contains("PLC") ? Convert.ToString(row["PLC"]) ?? "" : "";
             string area = row.Table.Columns.Contains("Area") ? Convert.ToString(row["Area"]) ?? "" : "";
+            string record = table.Columns.Contains("Record") ? Convert.ToString(row["Record"]) : null;
             result.Add(new ObjectItem
             {
                 Name = PickName(row, cls),
-                PlcDisplay = string.IsNullOrWhiteSpace(plc) ? "" : $"PLC: {FindFilterTitle(CmbPlcFilter, plc)}",
-                AreaDisplay = string.IsNullOrWhiteSpace(area) ? "" : $"Area: {FindFilterTitle(CmbAreaFilter, area)}",
+                RecordPrefix = FormatObjectRecordPrefix(cls, record),
+                RecordNumber = ParseObjectRecord(record),
+                PlcKey = plc,
+                PlcDisplay = string.IsNullOrWhiteSpace(plc) ? "" : $"PLC: {plc}",
+                AreaDisplay = string.IsNullOrWhiteSpace(area) ? "" : $"Area: {area}",
                 RowIndex = i
             });
         }
-        return result;
+        return SortObjectItems(result, cls).ToList();
     }
+
+    private static string FormatObjectRecordPrefix(ClassDefinition cls, string? record)
+    {
+        if (string.IsNullOrWhiteSpace(record) ||
+            !SortObjectsByRecord(cls))
+            return "";
+
+        return record.Trim().PadLeft(2, '0') + ". ";
+    }
+
+    private static readonly string[] ObjectNameColumns = { "Name", "Name_L1", "NameL1", "Tag", "Name_L2", "NameL2", "TagName" };
 
     private static string PickName(DataRow row, ClassDefinition cls)
     {
@@ -1040,7 +1064,7 @@ public partial class ProjectModeView : UserControl
         // Keep the preview label generation defensive instead of throwing NRE.
         if (row == null) return cls?.Name ?? "Объект";
         string className = string.IsNullOrWhiteSpace(cls?.Name) ? "Объект" : cls.Name;
-        foreach (var field in new[] { "Name", "Name_L1", "NameL1", "Tag", "Name_L2", "NameL2", "TagName" })
+        foreach (var field in ObjectNameColumns)
             if (row.Table.Columns.Contains(field) && row[field] != DBNull.Value && !string.IsNullOrWhiteSpace(Convert.ToString(row[field])))
                 return Convert.ToString(row[field]);
         string plc = row.Table.Columns.Contains("PLC") ? Convert.ToString(row["PLC"]) : "";
@@ -1049,36 +1073,29 @@ public partial class ProjectModeView : UserControl
     }
 
 
-    private static string FindFilterTitle(ComboBox combo, string key)
-    {
-        if (combo?.ItemsSource is IEnumerable<FilterOption> options)
-        {
-            var option = options.FirstOrDefault(x => x.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
-            if (option != null && !string.IsNullOrWhiteSpace(option.Title)) return option.Title == key ? key : $"{option.Title} ({key})";
-        }
-        return key;
-    }
-
     private async void ObjectList_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
-        if (_configurationKind == ConfigurationKind.Objects && e.Key == System.Windows.Input.Key.D &&
-            System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Control)
+        if (_configurationKind == ConfigurationKind.AllClasses)
         {
-            e.Handled = true;
-            if (!e.IsRepeat && ObjectList.SelectedItems.Count == 1 && ObjectList.SelectedItem is ObjectItem { AssemblyProgram: { } program })
-                await EditAssemblyAsync(program, null);
+            if (e.Key == System.Windows.Input.Key.Enter) OpenClassFromOverview();
+            else await HandleOverviewShortcutAsync(e);
             return;
         }
-        if (System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Control &&
-            e.Key is System.Windows.Input.Key.C or System.Windows.Input.Key.V or System.Windows.Input.Key.D && SupportsObjectCopy)
+        var shortcuts = HotkeySettings.Current;
+        if (SupportsObjectCopy)
         {
-            e.Handled = true;
-            if (e.IsRepeat) return;
-            if (e.Key == System.Windows.Input.Key.C) CopySelectedObject();
-            else if (e.Key == System.Windows.Input.Key.V) PasteCopiedObject();
-            else if (BtnNewObject.IsEnabled && (ObjectList.SelectedItems.Count == 1 || _configurationKind == ConfigurationKind.Class && ObjectList.SelectedItems.Count > 1))
-                await DuplicateListAsync();
-            return;
+            bool copy = shortcuts.Matches(HotkeyAction.ObjectCopy, e);
+            bool paste = shortcuts.Matches(HotkeyAction.ObjectPaste, e);
+            if (copy || paste || shortcuts.Matches(HotkeyAction.ObjectDuplicate, e))
+            {
+                e.Handled = true;
+                if (e.IsRepeat) return;
+                if (copy) CopySelectedObject();
+                else if (paste) await PasteCopiedObjectAsync();
+                else if (BtnNewObject.IsEnabled && (ObjectList.SelectedItems.Count == 1 || _configurationKind == ConfigurationKind.Class && ObjectList.SelectedItems.Count > 1))
+                    await DuplicateListAsync();
+                return;
+            }
         }
         var deleteButton = _configurationKind == ConfigurationKind.Class ? DeleteObjectItem : DeleteConfigurationItem;
         Mode3DeleteShortcut.Handle(e, deleteButton.IsEnabled && deleteButton.Visibility == Visibility.Visible, () => DeleteSelection_Click(deleteButton, e));
@@ -1102,27 +1119,31 @@ public partial class ProjectModeView : UserControl
         menu.Opened += (_, _) =>
         {
             menu.Items.Clear();
+            if (_configurationKind == ConfigurationKind.AllClasses)
+            {
+                SaveItem.InputGestureText = HotkeySettings.Current[HotkeyAction.ObjectSave].ToString();
+                menu.Items.Add(SaveItem);
+                AddOverviewMenuItems(menu);
+                return;
+            }
             bool classMode = _configurationKind == ConfigurationKind.Class;
             bool single = SupportsObjectCopy && ObjectList.SelectedItems.Count == 1 && _selectedRow != null;
-            void Add(string title, bool enabled, RoutedEventHandler action, string gesture = null)
+            var shortcuts = HotkeySettings.Current;
+            void Add(string title, bool enabled, RoutedEventHandler action, HotkeyAction? shortcut = null)
             {
-                var item = new MenuItem { Header = title, IsEnabled = enabled, InputGestureText = gesture ?? string.Empty };
+                var item = new MenuItem { Header = title, IsEnabled = enabled,
+                    InputGestureText = shortcut is { } key ? shortcuts[key].ToString() : string.Empty };
                 item.Click += action;
                 menu.Items.Add(item);
             }
-            if (_configurationKind == ConfigurationKind.Objects)
-            {
-                var program = (ObjectList.SelectedItem as ObjectItem)?.AssemblyProgram;
-                Add("Дублировать Object…", ObjectList.SelectedItems.Count == 1 && program != null && CanEditAssembly(true),
-                    async (_, _) => await EditAssemblyAsync(program, null), "Ctrl+D");
-                Add("Удалить Object…", CanDeleteAssembly, AssemblyDeleteClick);
-                return;
-            }
-            Add("Добавить", BtnNewObject.IsEnabled, NewObject_Click);
-            Add("Дублировать", (single || classMode && ObjectList.SelectedItems.Count > 1) && BtnNewObject.IsEnabled, async (_, _) => await DuplicateListAsync(), "Ctrl+D");
-            Add("Копировать", single, (_, _) => CopySelectedObject());
-            Add("Вставить", SupportsObjectCopy && BtnNewObject.IsEnabled && _copiedObject.HasValue, (_, _) => PasteCopiedObject());
+            Add("Добавить", BtnNewObject.IsEnabled, NewObject_Click, HotkeyAction.ObjectAdd);
+            Add("Дублировать", (single || classMode && ObjectList.SelectedItems.Count > 1) && BtnNewObject.IsEnabled,
+                async (_, _) => await DuplicateListAsync(), HotkeyAction.ObjectDuplicate);
+            Add("Копировать", single, (_, _) => CopySelectedObject(), HotkeyAction.ObjectCopy);
+            Add("Вставить", SupportsObjectCopy && BtnNewObject.IsEnabled && _copiedObject.HasValue, async (_, _) => await PasteCopiedObjectAsync(), HotkeyAction.ObjectPaste);
             var delete = classMode ? DeleteObjectItem : DeleteConfigurationItem;
+            SaveItem.InputGestureText = shortcuts[HotkeyAction.ObjectSave].ToString();
+            delete.InputGestureText = shortcuts[HotkeyAction.ProjectItemDelete].ToString();
             menu.Items.Add(SaveItem);
             menu.Items.Add(delete);
             menu.Items.Add(edit);
@@ -1132,6 +1153,11 @@ public partial class ProjectModeView : UserControl
 
     private async void ObjectList_MouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
+        if (_configurationKind == ConfigurationKind.AllClasses)
+        {
+            OpenClassFromOverview();
+            return;
+        }
         if (_configurationKind is not (ConfigurationKind.Plc or ConfigurationKind.Area) || _selectedRow == null) return;
         try
         {
@@ -1155,7 +1181,7 @@ public partial class ProjectModeView : UserControl
                 .ToDictionary(pair => pair.Key, pair => (object?)pair.Value, StringComparer.OrdinalIgnoreCase);
             await UpdateAndJournalAsync(_configurationTableName, keyColumns, keyValues, updateValues, _selectedRow, "Изменено значение справочника");
             await LoadConfigurationValuesAsync(_configurationKind);
-            TxtStatus.Text = "Значение справочника изменено";
+            _status = "Значение справочника изменено";
         }
         catch (Exception ex) { Infrastructure.ModernDialog.Show(Infrastructure.UserErrorMessage.Format(ex), "Редактирование справочника"); }
     }
@@ -1182,13 +1208,14 @@ public partial class ProjectModeView : UserControl
 
     private void ObjectList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_configurationKind == ConfigurationKind.Objects)
-        {
-            ShowAssemblySelection();
-            return;
-        }
+        if (_restoringObjectSelection || !CanLeaveObjectSelection(e)) return;
         ShowSelectedProgram();
         ShowSelectedMatrix();
+        if (_configurationKind == ConfigurationKind.AllClasses)
+        {
+            ShowOverviewObjectEditor();
+            return;
+        }
         var selected = ObjectList.SelectedItems.Cast<ObjectItem>().ToList();
         if (_configurationKind != ConfigurationKind.Class)
         {
@@ -1210,7 +1237,7 @@ public partial class ProjectModeView : UserControl
                     ImgObjectTypePreview.Source = null;
                     ImgObjectTypePreview.Visibility = Visibility.Collapsed;
                     BuildObjectEditor();
-                    TxtStatus.Text = $"Выбрано значение: {configItem.Name}";
+                    _status = $"Выбрано значение: {configItem.Name}";
                 }
             }
             ApplyAuthorizationUi();
@@ -1227,21 +1254,40 @@ public partial class ProjectModeView : UserControl
         BuildObjectEditor();
         DeleteObjectItem.IsEnabled = true;
         SaveItem.IsEnabled = selected.Count == 1;
-        if (_selectedRow != null)
-        {
-            var plc = GetText("PLC");
-            var area = GetText("Area");
-            var record = GetText("Record");
-            TxtObjectContext.Text = string.Join("   ·   ", new[] {
-                string.IsNullOrWhiteSpace(plc) ? null : $"PLC: {plc}",
-                string.IsNullOrWhiteSpace(area) ? null : $"Area: {area}",
-                string.IsNullOrWhiteSpace(record) ? null : $"Record: {record}"
-            }.Where(x => !string.IsNullOrWhiteSpace(x)));
-        }
         ApplyAuthorizationUi();
-        TxtStatus.Text = selected.Count > 1
+        _status = selected.Count > 1
             ? $"Выбрано объектов: {selected.Count} · редактор показывает первый"
             : $"Выбран объект: {item.Name}";
+    }
+
+    private bool CanLeaveObjectSelection(SelectionChangedEventArgs change)
+    {
+        if (_selectedRow == null || IsProgramCardActive ||
+            _selectedClass?.Name.Equals("Matrix", StringComparison.OrdinalIgnoreCase) == true ||
+            change.RemovedItems.Count == 0 || !change.RemovedItems.Cast<object>().All(ObjectList.Items.Contains))
+            return true;
+
+        var hasEdits = FindEditorControls(ObjectEditor).Any(control =>
+            control.IsEnabled && control.Tag is string field && _selectedRow.Table.Columns.Contains(field) &&
+            (control switch
+            {
+                TextBox { IsReadOnly: false } box => box.Text != GetText(field),
+                ComboBox combo => (Convert.ToString(combo.SelectedValue) ?? "") != GetText(field),
+                _ => false
+            }));
+        if (!_savingObject && (!hasEdits || Configurator.Infrastructure.ModernDialog.Show(Window.GetWindow(this),
+                "В объекте есть несохранённые изменения. Перейти без сохранения?",
+                "Несохранённые изменения", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes))
+            return true;
+
+        _restoringObjectSelection = true;
+        try
+        {
+            foreach (var item in change.AddedItems) ObjectList.SelectedItems.Remove(item);
+            foreach (var item in change.RemovedItems) ObjectList.SelectedItems.Add(item);
+        }
+        finally { _restoringObjectSelection = false; }
+        return false;
     }
 
     private void NavigationPanel_Click(object sender, RoutedEventArgs e)
@@ -1269,10 +1315,12 @@ public partial class ProjectModeView : UserControl
         RenderLookupObjectDetailsAsync();
     }
 
+    private string _status = "";
+
     private void ShowActionFeedback(string message, bool isError = false)
     {
-        if (ActionFeedbackText != null) ActionFeedbackText.Text = message;
-        if (ActionFeedbackIcon != null) ActionFeedbackIcon.Visibility = isError ? Visibility.Collapsed : Visibility.Visible;
+        ActionFeedback?.Invoke(message);
+        if (isError) SessionTestLog.Trace("ОШИБКА-РЕЖИМ3", message);
     }
 
     private string GetText(string field) => _selectedRow != null && _selectedRow.Table.Columns.Contains(field) && _selectedRow[field] != DBNull.Value ? Convert.ToString(_selectedRow[field]) ?? "" : "";
@@ -1282,6 +1330,9 @@ public partial class ProjectModeView : UserControl
         bool classMode = _configurationKind == ConfigurationKind.Class;
         bool configMode = _configurationKind is ConfigurationKind.Plc or ConfigurationKind.Area;
         bool hasSelection = _selectedRow != null;
+        bool overviewMode = _configurationKind == ConfigurationKind.AllClasses;
+        bool editOverview = overviewMode && CanEditOverviewCard();
+        if (ObjectEditor != null) ObjectEditor.IsEnabled = !overviewMode || editOverview;
         bool matrixCatalog = classMode && _selectedClass?.Name.Equals("Matrix", StringComparison.OrdinalIgnoreCase) == true;
         if (BtnNewObject != null) BtnNewObject.IsEnabled = (classMode ? UserAuthorizationService.Has(Permission.AddData) : configMode && !string.IsNullOrEmpty(_configurationTableName) && UserAuthorizationService.Has(Permission.ManageObjects));
         if (DeleteConfigurationItem != null)
@@ -1289,15 +1340,13 @@ public partial class ProjectModeView : UserControl
             DeleteConfigurationItem.Visibility = configMode ? Visibility.Visible : Visibility.Collapsed;
             DeleteConfigurationItem.IsEnabled = configMode && UserAuthorizationService.Has(Permission.ManageObjects) && ObjectList.SelectedItems.Count > 0;
         }
-        if (BtnObjectSearch != null) BtnObjectSearch.IsEnabled = classMode && _selectedClass != null;
-        if (BtnObjectFilter != null) BtnObjectFilter.IsEnabled = classMode && _selectedClass != null;
         if (DeleteObjectItem != null) DeleteObjectItem.Visibility = classMode ? Visibility.Visible : Visibility.Collapsed;
         if (SaveItem != null)
         {
-            SaveItem.Visibility = classMode || configMode ? Visibility.Visible : Visibility.Collapsed;
+            SaveItem.Visibility = classMode || configMode || overviewMode && hasSelection ? Visibility.Visible : Visibility.Collapsed;
             SaveItem.IsEnabled = classMode
                 ? hasSelection && UserAuthorizationService.Has(Permission.EditData)
-                : configMode && hasSelection && UserAuthorizationService.Has(Permission.ManageObjects);
+                : editOverview && ReferenceEquals(_selectedRow, _renderedOverviewRow) || configMode && hasSelection && UserAuthorizationService.Has(Permission.ManageObjects);
         }
         if (classMode && _selectedClass?.PrimaryStorage?.TableName is string table &&
             !ProjectWriteGuard.IsDataTableWritable(table))
@@ -1310,6 +1359,16 @@ public partial class ProjectModeView : UserControl
         if (matrixCatalog && SaveItem != null) SaveItem.IsEnabled = false;
         if (DeleteObjectItem != null) DeleteObjectItem.IsEnabled = !matrixCatalog && UserAuthorizationService.Has(Permission.DeleteData) && DeleteObjectItem.IsEnabled;
     }
+
+    private DataRow _renderedOverviewRow;
+
+    private bool CanEditOverviewCard() =>
+        _selectedRow != null && ObjectList.SelectedItems.Count == 1 &&
+        SelectedOverviewItem is { OverviewIdentity.Count: > 0, SourceClass: { PrimaryStorage: { } storage } cls } &&
+        !cls.Name.Equals("Matrix", StringComparison.OrdinalIgnoreCase) &&
+        !cls.Name.Equals("Program", StringComparison.OrdinalIgnoreCase) &&
+        ProjectWriteGuard.IsDataTableWritable(storage.TableName) &&
+        UserAuthorizationService.Has(Permission.EditData);
 
     private static Dictionary<string, object> SnapshotRow(DataRow row)
     {
@@ -1441,13 +1500,16 @@ public partial class ProjectModeView : UserControl
             return;
         }
         SessionTestLog.Trace("РЕЖИМ3-СОХРАНЕНИЕ", $"Save requested; kind={_configurationKind}; selected={_selectedRow != null}; offline={_offlineProject != null}");
-        if (_configurationKind is ConfigurationKind.Plc or ConfigurationKind.Area)
+        if (_savingObject) return;
+        _savingObject = true;
+        try
         {
-            await SaveConfigurationObjectAsync();
-            return;
+            if (_configurationKind is ConfigurationKind.Plc or ConfigurationKind.Area)
+                await SaveConfigurationObjectAsync();
+            else if ((_configurationKind != ConfigurationKind.AllClasses || CanEditOverviewCard() && ReferenceEquals(_selectedRow, _renderedOverviewRow)) && UserAuthorizationService.Require(Permission.EditData))
+                await SaveObjectWithLookupControlsAsync();
         }
-        if (!UserAuthorizationService.Require(Permission.EditData)) return;
-        SaveObjectWithLookupControlsAsync();
+        finally { _savingObject = false; }
     }
 
     private async Task SaveConfigurationObjectAsync()
@@ -1509,9 +1571,8 @@ public partial class ProjectModeView : UserControl
             if (updates.Count == 0)
             {
                 SessionTestLog.Trace("РЕЖИМ3-СОХРАНЕНИЕ", $"No changes detected; table='{_configurationTableName}'");
-                TxtStatus.Text = "Изменений нет";
-                ShowActionFeedback(TxtStatus.Text);
-                SaveItem.IsEnabled = false;
+                _status = "Изменений нет";
+                ShowActionFeedback(_status);
                 return;
             }
 
@@ -1530,11 +1591,11 @@ public partial class ProjectModeView : UserControl
             catch (Exception refreshError)
             {
                 SessionTestLog.Trace("ОШИБКА-РЕЖИМ3-ПЕРЕОТОБРАЖЕНИЕ", $"Configuration saved but refresh failed; kind={_configurationKind}; table='{tableName}'; key='{selectedKey}'; offline={_offlineProject != null}; exception={refreshError}");
-                TxtStatus.Text = $"Справочник {_configurationKind} сохранён; отображение не обновлено";
+                _status = $"Справочник {_configurationKind} сохранён; отображение не обновлено";
                 ShowActionFeedback($"Изменения «{selectedKey}» сохранены, но список не удалось обновить", isError: true);
                 return;
             }
-            TxtStatus.Text = $"Справочник {_configurationKind} сохранён";
+            _status = $"Справочник {_configurationKind} сохранён";
             ShowActionFeedback($"Изменения «{selectedKey}» сохранены");
         }
         catch (Exception ex)
@@ -1598,9 +1659,8 @@ public partial class ProjectModeView : UserControl
 
     private void ProjectModeView_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
-        if (e.Key != System.Windows.Input.Key.S ||
-            System.Windows.Input.Keyboard.Modifiers != System.Windows.Input.ModifierKeys.Control ||
-            !ObjectActionsToolbar.IsVisible || SaveItem.Visibility != Visibility.Visible || !SaveItem.IsEnabled || e.IsRepeat) return;
+        if (!HotkeySettings.Current.Matches(HotkeyAction.ObjectSave, e) ||
+            SaveItem.Visibility != Visibility.Visible || !SaveItem.IsEnabled || e.IsRepeat) return;
         SaveObject_Click(SaveItem, e);
         e.Handled = true;
     }
@@ -1674,6 +1734,7 @@ public partial class ProjectModeView : UserControl
     {
         if (!UserAuthorizationService.Require(configuration ? Permission.ManageObjects : Permission.DeleteData)) return;
         if (ObjectList.SelectedItems.Count == 0 || (!configuration && _selectedClass?.PrimaryStorage == null)) return;
+        if (_configurationKind == ConfigurationKind.AllClasses) return;
         var selected = ObjectList.SelectedItems.Cast<ObjectItem>().ToList();
         var mutationGeneration = _workspaceGeneration;
         var tableName = configuration ? _configurationTableName : _selectedClass.PrimaryStorage.TableName;
@@ -1844,7 +1905,7 @@ public partial class ProjectModeView : UserControl
                 if (configuration) await RefreshConfigurationLookupsAsync();
                 else await LoadObjectsAsync();
                 SessionTestLog.Trace("РЕЖИМ3-УДАЛЕНИЕ", $"Offline delete complete; selected={selected.Count}, deleted={deleted}, table='{tableName}', rowsAfter={_objects.Rows.Count}, totalMs={deleteTimer.ElapsedMilliseconds}");
-                TxtStatus.Text = $"Объекты удалены из локального проекта: {deleted}";
+                _status = $"Объекты удалены из локального проекта: {deleted}";
                 ShowActionFeedback($"Удалено объектов: {deleted}");
                 return;
             }
@@ -1917,8 +1978,8 @@ public partial class ProjectModeView : UserControl
             RecordDeletedObjects(deletions.Select(x => (x.Before, x.Identity)).ToList(), dependentChanges);
             if (configuration) await RefreshConfigurationLookupsAsync();
             else await LoadObjectsAsync();
-            TxtStatus.Text = $"Удалено объектов: {deletions.Count}";
-            ShowActionFeedback(TxtStatus.Text);
+            _status = $"Удалено объектов: {deletions.Count}";
+            ShowActionFeedback(_status);
         }
         catch (Exception ex)
         {
@@ -1984,7 +2045,7 @@ public partial class ProjectModeView : UserControl
                     .Select(pair => pair.Value == null || pair.Value == DBNull.Value ? null : Convert.ToString(pair.Value))
                     .FirstOrDefault();
                 await RefreshConfigurationLookupsAsync(insertedKey);
-                TxtStatus.Text = "Значение справочника добавлено в локальный проект";
+                _status = "Значение справочника добавлено в локальный проект";
                 ShowActionFeedback(string.IsNullOrWhiteSpace(insertedKey)
                     ? "Значение справочника добавлено"
                     : $"Добавлено значение {_configurationKind}: {insertedKey}");
@@ -2138,7 +2199,7 @@ public partial class ProjectModeView : UserControl
                 identity, null, mutationGeneration,
                 relatedChanges: related, journalOperationKind: related.Count == 0 ? ChangeJournalOperationKind.Delete : ChangeJournalOperationKind.Composite);
             await RefreshConfigurationLookupsAsync();
-            TxtStatus.Text = description;
+            _status = description;
             ShowActionFeedback(description);
         }
         catch (Exception ex)
@@ -2222,7 +2283,8 @@ public partial class ProjectModeView : UserControl
                 recordScopeClassColumn: recordScopeClass,
                 freeAddressProvider: (plc, cls, ct) => PlcAddressCatalog.SuggestAddressesAsync(addressWorkspace, tableName, plc,
                     cls ?? selectedClass.ClassNumber.ToString(System.Globalization.CultureInfo.InvariantCulture), ct),
-                msTypes: cls => MsTypeCatalog.ReadAsync(addressWorkspace, tableName, cls))
+                msTypes: cls => MsTypeCatalog.ReadAsync(addressWorkspace, tableName, cls),
+                className: selectedClass.Name)
             { Owner = Window.GetWindow(this) };
 
             if (mutationGeneration != _workspaceGeneration || !ReferenceEquals(selectedClass, _selectedClass)) return;
@@ -2327,15 +2389,14 @@ public partial class ProjectModeView : UserControl
     private void ClearObjectEditor()
     {
         _objectDetailsGeneration++;
+        _renderedOverviewRow = null;
         _selectedRow = null;
-        _lookupWarnings.Clear();
-        _lookupWarningFields.Clear();
-        UpdateLookupWarningsButton();
         ObjectEditor.Children.Clear();
         TxtObjectName.Text = "Выберите объект";
         TxtObjectMeta.Text = "";
         TxtObjectContext.Text = "";
         TxtPreviewGlyph.Text = "OBJ";
+        TxtValvePreviewType.Text = "";
         TxtPreviewGlyph.Visibility = Visibility.Visible;
         ImgObjectTypePreview.Source = null;
         ImgObjectTypePreview.Visibility = Visibility.Collapsed;
@@ -2351,60 +2412,27 @@ public partial class ProjectModeView : UserControl
         _loadCts = null;
     }
 
-    private Window _objectSearchWindow;
-    private Window _objectFilterWindow;
+    private enum ConfigurationKind { None, Plc, Area, Class, AllClasses, Separator }
 
-    private void ObjectSearch_Click(object sender, RoutedEventArgs e)
+    private sealed record ConfigurationItem(ConfigurationKind Kind, string Key, string Title, bool IsSeparator, ClassDefinition Class)
     {
-        if (_selectedClass == null || _objects == null) return;
-        if (_objectSearchWindow != null) { _objectSearchWindow.Activate(); return; }
-        var window = new Window { Title = "Поиск объекта", Width = 440, Height = 520, MinWidth = 360, MinHeight = 320, Owner = Window.GetWindow(this), ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.CenterOwner, Topmost = true, Background = (System.Windows.Media.Brush)FindResource("BrushPanel") };
-        var panel = new DockPanel { Margin = new Thickness(14) };
-        var search = new TextBox { Height = 34, Margin = new Thickness(0, 0, 0, 10), Padding = new Thickness(9, 5, 9, 5), VerticalContentAlignment = VerticalAlignment.Center, ToolTip = "Имя объекта" };
-        DockPanel.SetDock(search, Dock.Top); panel.Children.Add(search);
-        var results = new ListBox { BorderThickness = new Thickness(1), Padding = new Thickness(3), DisplayMemberPath = nameof(ObjectItem.Name) };
-        panel.Children.Add(results);
-        List<ObjectItem> all = BuildObjectNames(_objects, _selectedClass);
-        void RefreshResults() { results.ItemsSource = all.Where(o => o.Name.Contains(search.Text ?? "", StringComparison.OrdinalIgnoreCase)).Take(500).ToList(); }
-        void Choose() { if (results.SelectedItem is not ObjectItem item) return; CmbPlcFilter.SelectedIndex = 0; CmbAreaFilter.SelectedIndex = 0; ApplyObjectFilters(); ObjectList.SelectedItem = ((IEnumerable<ObjectItem>)ObjectList.ItemsSource ?? Array.Empty<ObjectItem>()).FirstOrDefault(o => o.RowIndex == item.RowIndex); ObjectList.ScrollIntoView(ObjectList.SelectedItem); }
-        search.TextChanged += (_, _) => RefreshResults(); results.MouseDoubleClick += (_, _) => Choose(); results.KeyDown += (_, ev) => { if (ev.Key == System.Windows.Input.Key.Enter) Choose(); };
-        window.Content = panel; window.Closed += (_, _) => _objectSearchWindow = null; _objectSearchWindow = window; RefreshResults(); window.Show();
-    }
-
-    private void ObjectFilterWindow_Click(object sender, RoutedEventArgs e)
-    {
-        if (_selectedClass == null) return;
-        if (_objectFilterWindow != null) { _objectFilterWindow.Activate(); return; }
-        var window = new Window { Title = "Фильтр объектов", Width = 380, Height = 270, MinWidth = 340, MinHeight = 240, Owner = Window.GetWindow(this), ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.CenterOwner, Topmost = true, Background = (System.Windows.Media.Brush)FindResource("BrushPanel") };
-        var panel = new StackPanel { Margin = new Thickness(16) };
-        panel.Children.Add(new TextBlock { Text = "PLC", Margin = new Thickness(0, 0, 0, 4) });
-        var plc = new ComboBox { Height = 34, Padding = new Thickness(6, 2, 6, 2), ItemsSource = CmbPlcFilter.ItemsSource, DisplayMemberPath = nameof(FilterOption.Title), SelectedValuePath = nameof(FilterOption.Key), SelectedValue = GetSelectedFilterKey(CmbPlcFilter), Margin = new Thickness(0, 0, 0, 14) }; panel.Children.Add(plc);
-        panel.Children.Add(new TextBlock { Text = "Area", Margin = new Thickness(0, 0, 0, 4) });
-        var area = new ComboBox { Height = 34, Padding = new Thickness(6, 2, 6, 2), ItemsSource = CmbAreaFilter.ItemsSource, DisplayMemberPath = nameof(FilterOption.Title), SelectedValuePath = nameof(FilterOption.Key), SelectedValue = GetSelectedFilterKey(CmbAreaFilter), Margin = new Thickness(0, 0, 0, 16) }; panel.Children.Add(area);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        var reset = new Button { Content = "Сбросить", MinWidth = 96, Height = 32, Padding = new Thickness(12, 0, 12, 0), Margin = new Thickness(0, 0, 10, 0) };
-        var apply = new Button { Content = "Применить", IsDefault = true, MinWidth = 108, Height = 32, Padding = new Thickness(12, 0, 12, 0) };
-        reset.Click += (_, _) => { CmbPlcFilter.SelectedIndex = 0; CmbAreaFilter.SelectedIndex = 0; ApplyObjectFilters(); plc.SelectedIndex = 0; area.SelectedIndex = 0; };
-        apply.Click += (_, _) => { CmbPlcFilter.SelectedItem = plc.SelectedItem; CmbAreaFilter.SelectedItem = area.SelectedItem; ApplyObjectFilters(); };
-        buttons.Children.Add(reset); buttons.Children.Add(apply); panel.Children.Add(buttons);
-        window.Content = panel; window.Closed += (_, _) => _objectFilterWindow = null; _objectFilterWindow = window; window.Show();
-    }
-
-
-    private enum ConfigurationKind { None, Plc, Area, Class, Separator, Objects }
-
-    private sealed record ConfigurationItem(ConfigurationKind Kind, string Key, string Title, bool IsGroup, bool IsSeparator, ClassDefinition Class)
-    {
-        public bool IsObjects => Kind == ConfigurationKind.Objects;
-        public string GroupTitle => Kind == ConfigurationKind.Class ? "Классы" : "Зоны";
+        public string GroupTitle => Kind is ConfigurationKind.Class or ConfigurationKind.AllClasses ? "Классы" : "Зоны";
     }
 
     private sealed class ObjectItem
     {
         public string Name { get; set; } = "";
+        public string RecordPrefix { get; set; } = "";
+        public long? RecordNumber { get; set; }
+        public string ListLabel => RecordPrefix + Name;
+        public string PlcKey { get; set; } = "";
+        public string ClassContext => SourceClass == null ? "" : string.IsNullOrEmpty(PlcKey) ? SourceClass.Name : $"{SourceClass.Name} · PLC: {PlcKey}";
+        public ClassDefinition SourceClass { get; set; }
+        public IReadOnlyDictionary<string, object> OverviewIdentity { get; set; }
+        public ProjectRecord OverviewRecord { get; set; }
+        public ProjectTableSchema OverviewSchema { get; set; }
         public string PlcDisplay { get; set; } = "";
         public string AreaDisplay { get; set; } = "";
-        public ProjectRecord AssemblyProgram { get; set; }
         public int RowIndex { get; set; }
     }
 }

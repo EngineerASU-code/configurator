@@ -313,6 +313,12 @@ public partial class ProgramSupportControl : UserControl
         bool canAdd = UserAuthorizationService.Has(Permission.AddData);
         RowsGrid.IsReadOnly = _tableData?.CanWrite != true || (!canEdit && !canAdd);
         AddButton.IsEnabled = !_busy && _canAdd && canAdd;
+        AddButton.ToolTip = AddButton.IsEnabled ? null
+            : _busy ? "Загрузка данных."
+            : !canAdd ? "У текущей роли нет права на добавление данных."
+            : _tableData?.WriteBlockReason ?? (_tableData == null
+                ? "Выберите программу и дождитесь загрузки данных."
+                : "Добавление строк в этой таблице недоступно.");
         DeleteButton.IsEnabled = !_busy && CanDeleteSelected();
         SaveButton.IsEnabled = !_busy && ((_canSave && CanSavePendingChanges(false)) || _recipeDetails?.SaveButton.IsEnabled == true);
         _recipeOwner?.UpdateActionState();
@@ -446,6 +452,8 @@ public partial class ProgramSupportControl : UserControl
     {
         if (_busy || !UserAuthorizationService.Require(Permission.AddData) || _context == null
             || _tableData == null || !_tableData.CanWrite || !_tableData.Definition.AllowInsert) return;
+        bool openForm = _appliedSectionId is "softkey" or "messages";
+        if (openForm && !CommitGridEdits()) return;
         try
         {
             if (_recipeDetails != null && !await _recipeDetails.PrepareForContextChangeAsync()) return;
@@ -488,6 +496,22 @@ public partial class ProgramSupportControl : UserControl
             if (item == null) return;
             RowsGrid.SelectedItem = item;
             RowsGrid.ScrollIntoView(item);
+            if (openForm)
+            {
+                bool applied = false;
+                try
+                {
+                    applied = EditFields(item, Convert.ToInt32(row["Record"]));
+                }
+                finally
+                {
+                    if (!applied) row.Table.Rows.Remove(row);
+                    UpdateActionState();
+                }
+                StatusText.Text = applied ? "Новая строка подготовлена. Нажмите «Сохранить», чтобы добавить её." : "Добавление отменено.";
+                return;
+            }
+
             StatusText.Text = "Заполните поля новой строки и сохраните. Ключевые поля существующих строк менять нельзя.";
             UpdateActionState();
         }
@@ -642,29 +666,37 @@ public partial class ProgramSupportControl : UserControl
         EditFields(recipe, Convert.ToInt32(recipe["Record"]), selectedParameter);
     }
 
-    internal void EditFields(DataRowView row, int record, DataRow? selectedParameter = null)
+    internal bool EditFields(DataRowView row, int record, DataRow? selectedParameter = null)
     {
         var fields = new UniformGrid { Columns = 2, Margin = new Thickness(12) };
         var editors = new Dictionary<DataColumn, Control>();
         bool added = row.Row.RowState == DataRowState.Added;
+        bool showReadOnlyFields = _appliedSectionId is "softkey" or "messages";
         foreach (DataColumn column in row.Row.Table.Columns)
         {
             string name = column.ColumnName;
-            if (column.ReadOnly || (!_tableData!.Definition.EditableColumns.Contains(name, StringComparer.OrdinalIgnoreCase) &&
-                !(added && _tableData.Definition.ProtectedColumns.Contains(name, StringComparer.OrdinalIgnoreCase)))) continue;
+            bool protectedColumn = _tableData!.Definition.ProtectedColumns.Contains(name, StringComparer.OrdinalIgnoreCase);
+            bool newMessageType = added && _appliedSectionId == "messages" && name.Equals("Type", StringComparison.OrdinalIgnoreCase);
+            bool shownByDefault = !column.ReadOnly &&
+                (_tableData.Definition.EditableColumns.Contains(name, StringComparer.OrdinalIgnoreCase) ||
+                 (added && protectedColumn) || newMessageType);
+            if (!shownByDefault && !showReadOnlyFields) continue;
             if (name == "UseRecipes" && !IsDefaultRecipe(row)) continue;
-            Control editor = name == "UseRecipes" || column.DataType == typeof(bool)
-                ? new CheckBox { IsChecked = row[name] != DBNull.Value && Convert.ToBoolean(row[name]) }
-                : new TextBox { Text = Convert.ToString(row[name]) ?? "" };
-            editor.IsEnabled = !_tableData!.ComputedColumns.Contains(name) && !_tableData.IdentityColumns.Contains(name) &&
-                (added || !_tableData.Definition.ProtectedColumns.Contains(name, StringComparer.OrdinalIgnoreCase));
-            editors.Add(column, editor);
+
+            bool editable = shownByDefault && !_tableData.ComputedColumns.Contains(name) &&
+                !_tableData.IdentityColumns.Contains(name) && (added || !protectedColumn);
+            Control editor = showReadOnlyFields && !editable
+                ? new TextBox { Text = row[name] == DBNull.Value ? "—" : Convert.ToString(row[name]) ?? "", IsReadOnly = true }
+                : name == "UseRecipes" || column.DataType == typeof(bool)
+                    ? new CheckBox { IsChecked = row[name] != DBNull.Value && Convert.ToBoolean(row[name]), IsEnabled = editable }
+                    : new TextBox { Text = Convert.ToString(row[name]) ?? "", IsEnabled = editable };
+            if (editable) editors.Add(column, editor);
             var box = new StackPanel { Margin = new Thickness(6) };
             box.Children.Add(new Label { Content = name == "UseRecipes" ? "Использовать в рецепте" : name, Target = editor });
             box.Children.Add(editor);
             fields.Children.Add(box);
         }
-        if (editors.Count == 0) return;
+        if (fields.Children.Count == 0) return false;
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(12) };
         var save = new Button { Content = "Применить", IsDefault = true, Margin = new Thickness(6) };
         save.SetResourceReference(StyleProperty, "BtnSaveObject");
@@ -793,8 +825,9 @@ public partial class ProgramSupportControl : UserControl
                     "Редактирование", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         };
-        dialog.ShowDialog();
+        bool applied = dialog.ShowDialog() == true;
         UpdateActionState();
+        return applied;
     }
 
     private static bool ParticipatesInRecipes(DataRow row) =>
@@ -847,9 +880,14 @@ public partial class ProgramSupportControl : UserControl
         {
             e.Column = new DataGridComboBoxColumn
             {
-                Header = "Очередь", SortMemberPath = name, ItemsSource = _queueChoices,
-                DisplayMemberPath = _queueChoices.Table?.Columns.Contains("Name_L1") == true ? "[Name_L1]" : "[Record]",
-                SelectedValuePath = "[Record]", SelectedValueBinding = new Binding($"[{name}]"), IsReadOnly = true
+                Header = "Очередь", SortMemberPath = name,
+                ItemsSource = _queueChoices.Cast<DataRowView>().Select(queue => new
+                {
+                    Record = queue["Record"],
+                    Label = LookupOptionDisplayFormatter.FormatLabel(Convert.ToString(queue["Record"], System.Globalization.CultureInfo.InvariantCulture),
+                        queue.Row.Table.Columns.Contains("Name_L1") ? Convert.ToString(queue["Name_L1"]) : null)
+                }).ToArray(),
+                DisplayMemberPath = "Label", SelectedValuePath = "Record", SelectedValueBinding = new Binding($"[{name}]"), IsReadOnly = true
             };
             return;
         }

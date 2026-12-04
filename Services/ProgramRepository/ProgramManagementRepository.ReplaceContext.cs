@@ -58,15 +58,14 @@ public sealed partial class ProgramManagementRepository
         _offline != null ? SnapshotOfflineRows(table, scope) : SnapshotRows(await GetScopedTableAsync(table, scope, ct, readAll: true));
 
     internal async Task<IReadOnlyList<ChangeJournalRowChange>> ReplaceAndDeleteContextAsync(ContextReplacementPreview preview,
-        object? replacementRecord, CancellationToken ct = default, bool deleteContents = false)
+        object? replacementRecord, CancellationToken ct = default)
     {
         bool mustReplace = preview.Dependencies.Values.Any(rows => rows.Count > 0);
-        if (deleteContents && (preview.Table != ProgramTable || replacementRecord != null)) throw new ArgumentException(nameof(deleteContents));
-        if (!deleteContents && mustReplace != (replacementRecord != null))
+        if (mustReplace != (replacementRecord != null))
             throw new InvalidOperationException("Выберите запись для замены зависимостей.");
         var replacement = replacementRecord == null ? null : preview.Candidates.SingleOrDefault(
             row => ExactValueEquals(row["Record"], replacementRecord));
-        if (!deleteContents && mustReplace && replacement == null)
+        if (mustReplace && replacement == null)
             throw new InvalidOperationException("Выбранная замена отсутствует в подтверждённом контексте.");
         var source = preview.SourceKey;
         var replacementKey = new Dictionary<string, object>(source, StringComparer.OrdinalIgnoreCase);
@@ -85,7 +84,7 @@ public sealed partial class ProgramManagementRepository
             IReadOnlyList<ChangeJournalRowChange> changes = Array.Empty<ChangeJournalRowChange>();
             await _offline.ExecuteMutationTransactionAsync(async () =>
             {
-                changes = await ApplyContextReplacementAsync(preview, replacement, replacementKey, dependentScope, null, null, null, ct, deleteContents);
+                changes = await ApplyContextReplacementAsync(preview, replacement, replacementKey, dependentScope, null, null, null, ct);
             }, ct);
             return changes;
         }
@@ -100,7 +99,7 @@ public sealed partial class ProgramManagementRepository
         using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         try
         {
-            var changes = await ApplyContextReplacementAsync(preview, replacement, replacementKey, dependentScope, connection, transaction, protection, ct, deleteContents);
+            var changes = await ApplyContextReplacementAsync(preview, replacement, replacementKey, dependentScope, connection, transaction, protection, ct);
             await transaction.CommitAsync(ct);
             return changes;
         }
@@ -113,7 +112,7 @@ public sealed partial class ProgramManagementRepository
 
     private async Task<IReadOnlyList<ChangeJournalRowChange>> ApplyContextReplacementAsync(ContextReplacementPreview preview,
         IReadOnlyDictionary<string, object>? replacement, Dictionary<string, object> replacementKey,
-        Dictionary<string, object> dependentScope, SqlConnection? connection, SqlTransaction? transaction, DeletionProtectionService? protection, CancellationToken ct, bool deleteContents)
+        Dictionary<string, object> dependentScope, SqlConnection? connection, SqlTransaction? transaction, DeletionProtectionService? protection, CancellationToken ct)
     {
         async Task<IReadOnlyList<IReadOnlyDictionary<string, object>>> Read(string table, IReadOnlyDictionary<string, object> scope, bool optional = false)
         {
@@ -149,7 +148,7 @@ public sealed partial class ProgramManagementRepository
             EnsureSnapshotMatches(dependent.Value, await Read(dependent.Key, dependentScope, optional: true));
 
         var changes = new List<ChangeJournalRowChange>();
-        foreach (var dependent in preview.Dependencies.Where(pair => pair.Value.Count > 0).OrderBy(pair => deleteContents ? (pair.Key == SequenceTable ? 2 : pair.Key == ParameterTable ? 1 : 0) : 0))
+        foreach (var dependent in preview.Dependencies.Where(pair => pair.Value.Count > 0))
         {
             var table = dependent.Key;
             var keys = await VerifyKey(table);
@@ -158,18 +157,6 @@ public sealed partial class ProgramManagementRepository
             foreach (var before in dependent.Value)
             {
                 var key = ContextReplacementKey(before, keys);
-                if (deleteContents)
-                {
-                    if (_offline != null)
-                    {
-                        OfflineObjectDeletionGuard.Check(_offline, table, new[] { before.ToDictionary(p => p.Key, p => (object?)p.Value) });
-                        if (await _offline.DeleteRecordsAsync(table, keys, new[] { key.ToDictionary(p => p.Key, p => (object?)p.Value) }, ct) != 1)
-                            throw new InvalidOperationException($"Изменился состав «{table}».");
-                    }
-                    else await protection!.DeleteUnreferencedInTransactionAsync(connection!, transaction!, table, key, before, ct);
-                    changes.Add(ContextReplacementJournal(table, keys, before, null));
-                    continue;
-                }
                 var oldRecord = before[preview.ReferenceColumn];
                 var newValue = Convert.ChangeType(newRecord, oldRecord.GetType(), System.Globalization.CultureInfo.InvariantCulture);
                 assignment[preview.ReferenceColumn] = newValue;

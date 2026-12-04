@@ -8,7 +8,8 @@ namespace Configurator;
 
 public partial class DatabaseService
 {
-    public async Task<List<string>> GetDistinctColumnValuesAsync(string tableName, string columnName, CancellationToken ct = default)
+    public async Task<List<string>> GetDistinctColumnValuesAsync(string tableName, string columnName, CancellationToken ct = default,
+        Func<object, string> formatValue = null)
     {
         var result = new List<string>();
         var columns = await GetTableColumnsAsync(tableName, ct);
@@ -20,7 +21,7 @@ public partial class DatabaseService
         using var command = new SqlCommand(sql, connection);
         using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
-            if (!reader.IsDBNull(0)) result.Add(Convert.ToString(reader.GetValue(0)) ?? "");
+            if (!reader.IsDBNull(0)) result.Add((formatValue ?? Convert.ToString)(reader.GetValue(0)) ?? "");
         return result;
     }
 

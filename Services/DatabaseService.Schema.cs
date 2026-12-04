@@ -321,7 +321,7 @@ namespace Configurator
                         string l2 = Convert.ToString(reader["__LookupNameL2"]) ?? "";
                         title = string.IsNullOrWhiteSpace(title) ? l2 : $"{title} · {l2}";
                     }
-                    result.Add(new LookupOption { Key = keyText, Display = string.IsNullOrWhiteSpace(title) ? keyText : $"{keyText} — {title}" });
+                    result.Add(new LookupOption { Key = keyText, Display = LookupOptionDisplayFormatter.FormatLabel(keyText, title) });
                 }
                 return result;
             }

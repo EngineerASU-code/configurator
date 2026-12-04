@@ -1,10 +1,7 @@
-using System.ComponentModel;
 using System.Data;
 using System.Runtime.CompilerServices;
 using System.Windows;
-using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Media;
 using Configurator.Core.Projects;
 
 namespace Configurator;
@@ -27,40 +24,7 @@ public partial class MainWindow
     }
 
     private void ConfigureColumnHeader(DataGridColumn column, string name)
-    {
-        var settings = CurrentColumnView;
-        var filter = settings?.FilterFor(name);
-        var sorts = settings?.Sorts ?? Array.Empty<TableColumnSort>();
-        int rank = Array.FindIndex(sorts, sort => sort.Column.Equals(name, StringComparison.OrdinalIgnoreCase));
-        var button = new Button
-        {
-            Padding = new Thickness(10, 5, 10, 5),
-            HorizontalContentAlignment = HorizontalAlignment.Left,
-            ToolTip = $"{name} · Фильтр и сортировка" + (filter != null ? " · Фильтр включён" : "") +
-                (rank >= 0 ? $" · Приоритет сортировки {rank + 1}" : "")
-        };
-        button.SetResourceReference(StyleProperty, "ColumnFilterButton");
-        AutomationProperties.SetName(button, $"{name} · Фильтр и сортировка");
-        var content = new StackPanel { Orientation = Orientation.Horizontal };
-        content.Children.Add(new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center });
-        var icon = new System.Windows.Shapes.Path
-        {
-            Data = Geometry.Parse("M 0 0 H 12 L 7.5 5 V 10 L 4.5 8 V 5 Z"),
-            Width = 12, Height = 10, Stretch = Stretch.Uniform,
-            Margin = new Thickness(7, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center
-        };
-        icon.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, filter == null ? "BrushTextSecondary" : "BrushAccent");
-        content.Children.Add(icon);
-        if (rank >= 0)
-            content.Children.Add(new TextBlock
-            {
-                Text = sorts[rank].Direction == ListSortDirection.Ascending ? "↑" : "↓",
-                Margin = new Thickness(4, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center
-            });
-        button.Content = content;
-        button.Click += async (_, _) => await EditColumnViewAsync(name);
-        column.Header = button;
-    }
+        => column.Header = ColumnFilterHeader.Create(name, CurrentColumnView, async (_, _) => await EditColumnViewAsync(name));
 
     private async Task EditColumnViewAsync(string name)
     {
@@ -71,7 +35,17 @@ public partial class MainWindow
         if (settings == null || column == null) return;
         var oldFilter = settings.FilterFor(name);
         var oldSort = settings.SortFor(name);
-        var window = new TableFilterWindow(column, oldFilter, oldSort) { Owner = this };
+        var table = _isOfflineWorkspace ? _offlineCurrentDataTable : (_rightPanel.DataTableGrid.ItemsSource as DataView)?.Table;
+        var values = table?.AsEnumerable().Where(row => row.RowState != DataRowState.Deleted)
+            .Select(row => TableFilter.FormatInput(row[column.Name])) ?? Enumerable.Empty<string>();
+        Func<CancellationToken, Task<List<string>>> loadValues = null;
+        if (!_isOfflineWorkspace && _activeVm is { } source && _connection != null)
+        {
+            var database = new DatabaseService(_connection.ToConnectionString(_activeDbName));
+            var tableName = source.CurrentTable;
+            loadValues = ct => database.GetDistinctColumnValuesAsync(tableName, column.Name, ct, TableFilter.FormatInput);
+        }
+        var window = new TableFilterWindow(column, oldFilter, oldSort, values, loadValues) { Owner = this };
         if (window.ShowDialog() != true || _currentMode != 1 || settings != CurrentColumnView ||
             !UserAuthorizationService.Has(Permission.Mode1View)) return;
         settings.Set(name, window.Result, window.Sort);

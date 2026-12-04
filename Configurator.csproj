@@ -31,6 +31,6 @@
     <None Update="App.xaml"><Generator>MSBuild:Compile</Generator></None>
   </ItemGroup>
   <ItemGroup>
-    <Resource Include="Images\ObjectPreviews\*.png" />
+    <Resource Include="Images\ObjectPreviews\*.png;Images\ObjectPreviews\*.jpg" />
   </ItemGroup>
 </Project>

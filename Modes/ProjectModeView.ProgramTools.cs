@@ -20,7 +20,7 @@ public partial class ProjectModeView
                     !destination.Table.Columns[column.ColumnName].ReadOnly)
                     destination[column.ColumnName] = row[column];
             destination.AcceptChanges();
-            ApplyObjectFilters();
+            RefreshObjectList();
             ObjectList.SelectedItem = ObjectList.Items.OfType<ObjectItem>().FirstOrDefault(candidate => candidate.RowIndex == item.RowIndex);
         };
         ProgramManagementEditor.ContextChanged += ProgramContextChanged;
@@ -41,7 +41,7 @@ public partial class ProjectModeView
         }
 
         var visibility = isProgram ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
-        ObjectActionsToolbar.Visibility = ObjectListPanel.Visibility = System.Windows.Visibility.Visible;
+        ObjectListPanel.Visibility = System.Windows.Visibility.Visible;
         ProgramToolsTabs.Visibility = visibility;
         ObjectDetailsPanel.Visibility = System.Windows.Visibility.Collapsed;
         ProgramToolsHost.Visibility = System.Windows.Visibility.Visible;
@@ -136,8 +136,6 @@ public partial class ProjectModeView
 
     private void ResetProgramTools()
     {
-        if (ObjectActionsToolbar == null) return;
-        ObjectActionsToolbar.Visibility = System.Windows.Visibility.Visible;
         ObjectListPanel.Visibility = System.Windows.Visibility.Visible;
         ObjectDetailsPanel.Visibility = System.Windows.Visibility.Visible;
         ProgramToolsHost.Visibility = System.Windows.Visibility.Collapsed;

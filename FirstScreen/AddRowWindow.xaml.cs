@@ -14,6 +14,7 @@ namespace Configurator
     public partial class AddRowWindow : Window
     {
         private readonly List<ColumnInfo> _columns;
+        private UniformGrid _conditionFieldsGrid;
         private readonly Dictionary<string, TextBox> _fieldInputs = new Dictionary<string, TextBox>(StringComparer.OrdinalIgnoreCase);
         private readonly string _recordColumn;
         private readonly int _autoRecordValue;
@@ -58,7 +59,8 @@ namespace Configurator
             bool preferFreeScopedRecord = false,
             string recordScopeClassColumn = null,
             Func<string, string, CancellationToken, Task<Dictionary<string, List<LookupOption>>>> freeAddressProvider = null,
-            Func<string, Task<List<LookupOption>>> msTypes = null)
+            Func<string, Task<List<LookupOption>>> msTypes = null,
+            string className = null)
         {
             InitializeComponent();
             _forcedClassNumber = forcedClassNumber;
@@ -82,7 +84,7 @@ namespace Configurator
                 : plcColumn;
             Width = Math.Min(Width, SystemParameters.WorkArea.Width);
             Height = Math.Min(Height, SystemParameters.WorkArea.Height);
-            GenerateFields();
+            GenerateFields(StepConditionLayout.GetEditorSlots(_tableName, _columns, className));
             FieldArea.SizeChanged += (_, _) => ArrangeFields();
             if (initialValues != null)
             {
@@ -136,7 +138,8 @@ namespace Configurator
                 var stack = (StackPanel)card.Child;
                 var header = (TextBlock)stack.Children[0];
                 var grid = (UniformGrid)stack.Children[1];
-                grid.Columns = Math.Min(maxColumns, grid.Children.Count);
+                int columns = grid == _conditionFieldsGrid ? maxColumns / 2 : maxColumns;
+                grid.Columns = Math.Min(columns, grid.Children.Count);
                 header.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
                 double overhead = header.DesiredSize.Height + card.Padding.Top + card.Padding.Bottom +
                     card.BorderThickness.Top + card.BorderThickness.Bottom + card.Margin.Bottom;
@@ -174,11 +177,11 @@ namespace Configurator
             PreviousPage.IsEnabled = _page > 0;
             NextPage.IsEnabled = _page < page;
         }
-        private void GenerateFields()
+        private void GenerateFields(Dictionary<string, int> conditionSlots)
         {
             FieldsPanel.Children.Clear();
             var groups = _columns.Where(c => !c.IsReadOnly)
-                .GroupBy(GetFieldGroup)
+                .GroupBy(col => conditionSlots.ContainsKey(col.Name) ? "Условия" : GetFieldGroup(col))
                 .OrderBy(g => GroupOrder(g.Key))
                 .ThenBy(g => g.Key, StringComparer.CurrentCultureIgnoreCase)
                 .ToList();
@@ -206,7 +209,9 @@ namespace Configurator
                 header.SetResourceReference(TextBlock.ForegroundProperty, "BrushTextSecondary");
                 groupPanel.Children.Add(header);
 
-                var fieldsGrid = new UniformGrid { Columns = Math.Min(4, group.Count()) };
+                bool isConditionGroup = group.Key == "Условия";
+                var fieldsGrid = new UniformGrid { Columns = Math.Min(isConditionGroup ? 2 : 4, group.Count()) };
+                var conditionEditors = isConditionGroup ? new Dictionary<int, FrameworkElement>() : null;
                 foreach (var col in group.OrderBy(c => InputPlaceholder.FieldOrder(c.Name)))
                 {
                     var fieldPanel = new StackPanel { Margin = new Thickness(0, 0, 8, 4) };
@@ -304,7 +309,13 @@ namespace Configurator
                         if (textBox != null) textBox.TextChanged += (_, _) => RecordScopeChanged();
                         if (input is ComboBox scopeCombo) scopeCombo.SelectionChanged += (_, _) => RecordScopeChanged();
                     }
-                    fieldsGrid.Children.Add(fieldPanel);
+                    if (conditionEditors != null) conditionEditors.Add(conditionSlots[col.Name], fieldPanel);
+                    else fieldsGrid.Children.Add(fieldPanel);
+                }
+                if (conditionEditors != null)
+                {
+                    StepConditionLayout.AddEditorPairs(fieldsGrid, conditionEditors);
+                    _conditionFieldsGrid = fieldsGrid;
                 }
                 groupPanel.Children.Add(fieldsGrid);
                 groupBorder.Child = groupPanel;

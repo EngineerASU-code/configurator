@@ -30,7 +30,7 @@ public sealed partial class ProgramManagementRepository
         IReadOnlyDictionary<string, ProjectTableSchema> schemas,
         IReadOnlyDictionary<string, IReadOnlyList<IReadOnlyDictionary<string, object>>> beforeRows,
         IReadOnlyDictionary<string, IReadOnlyList<IReadOnlyDictionary<string, object>>> afterRows,
-        int first, int second)
+        IReadOnlyDictionary<int, int> remapNumbers)
     {
         var changes = new List<ChangeJournalRowChange>();
         foreach (var (table, field) in tables)
@@ -48,7 +48,7 @@ public sealed partial class ProgramManagementRepository
                 if (!before.TryGetValue(field, out var previousNumber))
                     throw new InvalidOperationException($"В снимке {table} отсутствует поле {field}.");
                 int prior = Convert.ToInt32(previousNumber, System.Globalization.CultureInfo.InvariantCulture);
-                int expectedNumber = sharedDefinitions ? prior : prior == first ? second : prior == second ? first : prior;
+                int expectedNumber = sharedDefinitions ? prior : remapNumbers.GetValueOrDefault(prior, prior);
                 var candidates = remaining.Where(after =>
                     after.TryGetValue(field, out var currentNumber) &&
                     Convert.ToInt32(currentNumber, System.Globalization.CultureInfo.InvariantCulture) == expectedNumber &&
